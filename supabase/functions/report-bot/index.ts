@@ -71,10 +71,13 @@ async function summarize(day: string, reports: Report[]): Promise<string | null>
   const prompt = `Ти ведеш облік робіт у робочій групі служби ВБГО газових мереж.
 Нижче повідомлення слюсарів за ${d}.${m}.${y}. Кожен пише по-своєму, без шаблону.
 
-Склади підсумок роботи за день:
-- перший рядок: Підсумки роботи за ${d}.${m}.${y}
-- далі окремий блок на кожного слюсаря: ім'я, а під ним коротко що зроблено (адреси, види робіт, кількість), кожен пункт з нового рядка і починається з «• »
-- якщо людина писала кілька разів, об'єднай усе в один її блок
+Склади загальний звіт за день:
+- перший рядок: Загальний звіт за ${d}.${m}.${y}
+- далі блоки за видами робіт, у такому порядку: Заявки, ТО, Укладання договорів, далі інші види робіт, які зустрічаються у звітах (переноси, відключення, підключення, заміна лічильників, повторні виїзди тощо)
+- заголовок блоку: назва виду робіт і загальна кількість, наприклад: Заявки: 7
+- під заголовком кожен пункт з нового рядка, починається з «• »: адреса або абонент, що зроблено, і в дужках хто виконав
+- якщо кількість у звіті вказана числом без адрес, пиши пункт так: • ім'я: кількість
+- блоки, яких у звітах немає, не пиши
 - між блоками порожній рядок
 - повідомлення, що не є звітом (питання, привітання, жарти), пропусти
 - нічого не вигадуй і не додавай від себе, тільки те що написано
@@ -173,6 +176,61 @@ async function tick() {
   await refresh(day);
 }
 
+async function isGroupAdmin(userId: number) {
+  const res = await tg("getChatMember", { chat_id: CHAT_ID, user_id: userId });
+  return res.ok && ["creator", "administrator"].includes(res.result.status);
+}
+
+// Пересилання старих звітів боту в особисті: адмін групи пересилає, бот записує
+// deno-lint-ignore no-explicit-any
+async function onPrivate(msg: any, text: string | undefined) {
+  if (!msg.from || !CHAT_ID || !(await isGroupAdmin(msg.from.id))) return;
+
+  if (text?.startsWith("/pidsumok")) {
+    await refresh(kyiv().day);
+    await tg("sendMessage", { chat_id: msg.chat.id, text: "Підсумок оновлено" });
+    return;
+  }
+
+  const origin = msg.forward_origin;
+  if (!origin || !text?.trim()) {
+    if (text?.startsWith("/start")) {
+      await tg("sendMessage", {
+        chat_id: msg.chat.id,
+        text: "Пересилай сюди звіти з групи, яких я не бачив. Я їх додам у звіт за той день. Потім /pidsumok",
+      });
+    }
+    return;
+  }
+
+  const u = origin.sender_user ?? origin.sender_chat;
+  const author =
+    [u?.first_name, u?.last_name].filter(Boolean).join(" ") ||
+    u?.title || origin.sender_user_name || "Без імені";
+  const sentAt = new Date((origin.date ?? msg.date) * 1000);
+  const day = kyiv(sentAt).day;
+
+  await db.from("reports").upsert({
+    chat_id: CHAT_ID,
+    message_id: -((origin.date ?? msg.date) * 1000 + ((u?.id ?? 0) % 1000)),
+    user_id: origin.sender_user?.id ?? null,
+    author,
+    text,
+    sent_at: sentAt.toISOString(),
+    day,
+  });
+
+  await db.from("summaries")
+    .update({ dirty: true, last_report_at: new Date().toISOString() })
+    .eq("chat_id", CHAT_ID).eq("day", day);
+
+  await tg("setMessageReaction", {
+    chat_id: msg.chat.id,
+    message_id: msg.message_id,
+    reaction: [{ type: "emoji", emoji: "👍" }],
+  });
+}
+
 // deno-lint-ignore no-explicit-any
 async function onUpdate(update: any) {
   const msg = update.message ?? update.edited_message;
@@ -181,6 +239,11 @@ async function onUpdate(update: any) {
 
   if (text?.startsWith("/chatid")) {
     await tg("sendMessage", { chat_id: msg.chat.id, text: String(msg.chat.id) });
+    return;
+  }
+
+  if (msg.chat.type === "private") {
+    await onPrivate(msg, text);
     return;
   }
 
