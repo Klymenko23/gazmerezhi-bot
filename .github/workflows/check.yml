@@ -39,9 +39,18 @@ jobs:
 
       - name: Function logs
         run: |
-          SQL="select timestamp, event_message from function_logs order by timestamp desc limit 40"
-          curl -sS -G "https://api.supabase.com/v1/projects/$PROJECT_REF/analytics/endpoints/logs.all" \
+          SQL="select timestamp, event_message, metadata.level from function_logs cross join unnest(metadata) as metadata order by timestamp desc limit 40"
+          curl -sS -G "https://api.supabase.com/v1/projects/$PROJECT_REF/analytics/endpoints/logs" \
             -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
             --data-urlencode "sql=$SQL" \
             --data-urlencode "iso_timestamp_start=$(date -u -d '-40 min' +%Y-%m-%dT%H:%M:%SZ)" \
             --data-urlencode "iso_timestamp_end=$(date -u +%Y-%m-%dT%H:%M:%SZ)" | head -c 6000
+
+      - name: Function calls
+        run: |
+          SQL="select timestamp, response.status_code, request.url from function_edge_logs cross join unnest(metadata) as m cross join unnest(m.response) as response cross join unnest(m.request) as request order by timestamp desc limit 20"
+          curl -sS -G "https://api.supabase.com/v1/projects/$PROJECT_REF/analytics/endpoints/logs" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            --data-urlencode "sql=$SQL" \
+            --data-urlencode "iso_timestamp_start=$(date -u -d '-40 min' +%Y-%m-%dT%H:%M:%SZ)" \
+            --data-urlencode "iso_timestamp_end=$(date -u +%Y-%m-%dT%H:%M:%SZ)" | sed "s/$PROJECT_REF/REF/g" | head -c 4000
