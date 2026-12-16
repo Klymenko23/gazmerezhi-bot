@@ -4,6 +4,7 @@ const BOT_TOKEN = Deno.env.get("BOT_TOKEN")!;
 const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET")!;
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY")!;
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash", "gemini-flash-latest", "gemini-flash-lite-latest"];
 const CHAT_ID = Number(Deno.env.get("CHAT_ID") ?? 0);
 const THREAD_ID = Number(Deno.env.get("THREAD_ID") ?? 0) || undefined;
 const SUMMARY_TIME = Deno.env.get("SUMMARY_TIME") ?? "16:40";
@@ -92,29 +93,42 @@ async function summarize(day: string, reports: Report[]): Promise<string | null>
 
 ${list}`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2 },
-      }),
-    },
-  );
-  if (!res.ok) {
-    const body = await res.text();
-    console.error("gemini", res.status, body);
-    lastError = `Gemini ${res.status}: ${body.slice(0, 300)}`;
-    return null;
+  const models = [GEMINI_MODEL, ...FALLBACK_MODELS.filter((x) => x !== GEMINI_MODEL)];
+  for (const model of models) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.2 },
+          }),
+        },
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const text = (json.candidates?.[0]?.content?.parts ?? [])
+          .map((p: { text?: string }) => p.text ?? "")
+          .join("")
+          .trim();
+        if (text) return text;
+        lastError = `${model}: порожня відповідь`;
+        break;
+      }
+      const body = await res.text();
+      console.error("gemini", model, res.status, body);
+      lastError = `Gemini ${res.status}: ${body.slice(0, 300)}`;
+      // перевантаження: чекаємо і пробуємо ще; інша помилка: наступна модель
+      if (res.status === 503 || res.status === 429 || res.status >= 500) {
+        await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+        continue;
+      }
+      break;
+    }
   }
-  const json = await res.json();
-  const text = (json.candidates?.[0]?.content?.parts ?? [])
-    .map((p: { text?: string }) => p.text ?? "")
-    .join("")
-    .trim();
-  return text || null;
+  return null;
 }
 
 let lastError = "";
