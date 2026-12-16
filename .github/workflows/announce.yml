@@ -22,10 +22,16 @@ jobs:
               try:
                   with urllib.request.urlopen(req, timeout=30) as r: return json.loads(r.read())
               except urllib.error.HTTPError as e: return json.loads(e.read())
-          r = call("sendMessage", {"chat_id": int(os.environ["CHAT_ID"]), "text": a["text"],
-                   "reply_markup": {"inline_keyboard": [[{"text": a["button"], "url": a["url"]}]]}})
-          print("send:", r.get("ok"), r.get("description"))
-          if r.get("ok"):
-              p = call("pinChatMessage", {"chat_id": int(os.environ["CHAT_ID"]), "message_id": r["result"]["message_id"], "disable_notification": True})
-              print("pin:", p.get("ok"), p.get("description"))
+          kb = {"inline_keyboard": [[{"text": a["button"], "url": a["url"]}], [{"text": "👀 Я переглянув", "callback_data": "seen"}]]}
+          chat = int(os.environ["CHAT_ID"])
+          pinned = (call("getChat", {"chat_id": chat}).get("result") or {}).get("pinned_message") or {}
+          if pinned.get("text", "").startswith("👋") and pinned.get("from", {}).get("is_bot"):
+              r = call("editMessageText", {"chat_id": chat, "message_id": pinned["message_id"], "text": a["text"], "reply_markup": kb})
+              print("edit:", r.get("ok"), r.get("description"))
+          else:
+              r = call("sendMessage", {"chat_id": chat, "text": a["text"], "reply_markup": kb})
+              print("send:", r.get("ok"), r.get("description"))
+              if r.get("ok"):
+                  p = call("pinChatMessage", {"chat_id": chat, "message_id": r["result"]["message_id"], "disable_notification": True})
+                  print("pin:", p.get("ok"), p.get("description"))
           PY

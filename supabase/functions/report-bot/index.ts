@@ -381,8 +381,35 @@ async function onPrivate(msg: any, text: string | undefined) {
   });
 }
 
+// кнопка «Я переглянув» під оголошеннями: імена дописуються в саме повідомлення
+// deno-lint-ignore no-explicit-any
+async function onCallback(cq: any) {
+  if (cq.data !== "seen" || !cq.message) {
+    await tg("answerCallbackQuery", { callback_query_id: cq.id });
+    return;
+  }
+  const name = [cq.from.first_name, cq.from.last_name].filter(Boolean).join(" ") || cq.from.username || "Без імені";
+  const text: string = cq.message.text ?? "";
+  const [body, seenPart] = text.split("\n\n👀 Переглянули");
+  const names = seenPart ? seenPart.replace(/^[^:]*:/, "").split(",").map((x) => x.trim()).filter(Boolean) : [];
+  if (names.includes(name)) {
+    await tg("answerCallbackQuery", { callback_query_id: cq.id, text: "Ти вже відмітився 👍" });
+    return;
+  }
+  names.push(name);
+  await tg("editMessageText", {
+    chat_id: cq.message.chat.id,
+    message_id: cq.message.message_id,
+    text: `${body}\n\n👀 Переглянули (${names.length}): ${names.join(", ")}`,
+    entities: (cq.message.entities ?? []).filter((e: { offset: number; length: number }) => e.offset + e.length <= body.length),
+    reply_markup: cq.message.reply_markup,
+  });
+  await tg("answerCallbackQuery", { callback_query_id: cq.id, text: "Записав 👍" });
+}
+
 // deno-lint-ignore no-explicit-any
 async function onUpdate(update: any) {
+  if (update.callback_query) return onCallback(update.callback_query);
   const msg = update.message ?? update.edited_message;
   if (!msg) return;
   const text: string | undefined = msg.text ?? msg.caption;
