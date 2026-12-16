@@ -637,6 +637,28 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
     }
   }
 
+  // рейтинги в іграх
+  if (url.searchParams.has("score") || url.searchParams.has("top")) {
+    const user = await telegramUser(req.headers.get("x-init-data"));
+    if (!user) return json({ error: "Відкрий застосунок через Петровича в Telegram" }, 401);
+    const game = String(url.searchParams.get("game") ?? "").slice(0, 20);
+    if (!["dudenko", "jump", "fly", "obhid"].includes(game)) return json({ error: "game" }, 400);
+    const name = [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || "Без імені";
+    if (url.searchParams.has("score")) {
+      const score = Math.max(0, Math.min(1_000_000, Math.floor(Number((await req.json()).score) || 0)));
+      const { data: prev } = await db.from("game_scores").select("best,plays").eq("game", game).eq("user_id", user.id).maybeSingle();
+      await db.from("game_scores").upsert({
+        game, user_id: user.id, name,
+        best: Math.max(score, prev?.best ?? 0),
+        plays: (prev?.plays ?? 0) + 1,
+        updated_at: new Date().toISOString(),
+      });
+    }
+    const { data: top } = await db.from("game_scores").select("user_id,name,best,plays")
+      .eq("game", game).order("best", { ascending: false }).limit(10);
+    return json({ top: (top ?? []).map((r) => ({ name: r.name, best: r.best, plays: r.plays, me: r.user_id === user.id })) });
+  }
+
   const admin = req.headers.get("x-tick-secret") === WEBHOOK_SECRET;
 
   if (url.searchParams.has("import")) {
