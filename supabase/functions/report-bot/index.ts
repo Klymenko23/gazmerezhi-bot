@@ -7,6 +7,7 @@ const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
 const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash", "gemini-flash-latest", "gemini-flash-lite-latest"];
 const CHAT_ID = Number(Deno.env.get("CHAT_ID") ?? 0);
 const THREAD_ID = Number(Deno.env.get("THREAD_ID") ?? 0) || undefined;
+const STATS_PIN = Deno.env.get("STATS_PIN") ?? "5791";
 const DVK_THREAD_ID = Number(Deno.env.get("DVK_THREAD_ID") ?? 23);
 const SUMMARY_TIME = Deno.env.get("SUMMARY_TIME") ?? "16:40";
 const QUIET_MINUTES = Number(Deno.env.get("QUIET_MINUTES") ?? 10);
@@ -460,7 +461,7 @@ async function onUpdate(update: any) {
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "content-type, x-init-data",
+  "Access-Control-Allow-Headers": "content-type, x-init-data, x-pin",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -598,6 +599,10 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
   if (url.searchParams.has("stats")) {
     const user = await telegramUser(req.headers.get("x-init-data"));
     if (!user) return json({ error: "Відкрий застосунок через Петровича в Telegram" }, 401);
+    if (req.headers.get("x-pin") !== STATS_PIN) {
+      await new Promise((r) => setTimeout(r, 1500));
+      return json({ error: "pin" }, 403);
+    }
     try {
       return json(await buildStats());
     } catch (e) {
