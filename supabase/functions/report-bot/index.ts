@@ -178,6 +178,14 @@ ${list}`;
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim()) as Parsed;
+    const { error } = await db.from("day_stats").upsert({
+      chat_id: CHAT_ID,
+      day,
+      parsed,
+      reports: reports.length,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) console.error("day_stats", error.message);
     return render(day, parsed);
   } catch (e) {
     lastError = "не вдалося розібрати відповідь Gemini: " + String(e).slice(0, 150);
@@ -432,8 +440,170 @@ async function onUpdate(update: any) {
     .eq("day", day);
 }
 
+
+// ---------- історія і статистика ----------
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "content-type, x-init-data",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+async function hmac(key: ArrayBuffer | Uint8Array, data: string) {
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(data)));
+}
+
+const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+// перевірка, що запит іде з Telegram від учасника групи
+async function telegramUser(initData: string | null) {
+  if (!initData) return null;
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  if (!hash) return null;
+  params.delete("hash");
+  const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join("\n");
+  const secret = await hmac(new TextEncoder().encode("WebAppData"), BOT_TOKEN);
+  if (hex(await hmac(secret, check)) !== hash) return null;
+  const authDate = Number(params.get("auth_date") ?? 0);
+  if (Date.now() / 1000 - authDate > 7 * 86400) return null;
+  const user = JSON.parse(params.get("user") ?? "null");
+  if (!user?.id) return null;
+  const m = await tg("getChatMember", { chat_id: CHAT_ID, user_id: user.id });
+  if (!m.ok || ["left", "kicked"].includes(m.result.status)) return null;
+  return user;
+}
+
+function surname(who: string) {
+  const w = String(who ?? "").replace(/[()]/g, " ").trim().split(/\s+/)[0] ?? "";
+  const clean = w.replace(/[^А-Яа-яІіЇїЄєҐґ'ʼ-]/g, "");
+  if (clean.length < 2) return "";
+  return clean[0].toUpperCase() + clean.slice(1).toLowerCase();
+}
+
+function people(who: string) {
+  return String(who ?? "").split(/[,;]|\sі\s|\sта\s/).map(surname).filter(Boolean);
+}
+
+async function buildStats() {
+  const rows: { day: string; parsed: Parsed }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("day_stats").select("day,parsed")
+      .eq("chat_id", CHAT_ID).order("day").range(from, from + 999);
+    if (error) throw new Error(error.message);
+    rows.push(...(data as { day: string; parsed: Parsed }[]));
+    if (!data || data.length < 1000) break;
+  }
+
+  const total: Record<string, number> = {};
+  const months: Record<string, Record<string, number>> = {};
+  const persons: Record<string, { days: Set<string>; work: Record<string, number> }> = {};
+  const daily: { day: string; to: number; zayavky: number }[] = [];
+  let zayavkyTotal = 0;
+
+  for (const { day, parsed } of rows) {
+    const month = day.slice(0, 7);
+    months[month] ??= {};
+    const z = (parsed.zayavky ?? []).filter((a) => !/^\s*пуск стояка\s*$/i.test(a.work)).length;
+    zayavkyTotal += z;
+    months[month]["Заявки"] = (months[month]["Заявки"] ?? 0) + z;
+    let dayTo = 0;
+    for (const c of parsed.counts ?? []) {
+      const n = Number(c.count);
+      if (!c.type || !Number.isFinite(n) || n <= 0) continue;
+      total[c.type] = (total[c.type] ?? 0) + n;
+      months[month][c.type] = (months[month][c.type] ?? 0) + n;
+      if (c.type === "ТО") dayTo += n;
+      for (const name of people(c.who)) {
+        persons[name] ??= { days: new Set(), work: {} };
+        persons[name].days.add(day);
+        persons[name].work[c.type] = (persons[name].work[c.type] ?? 0) + n;
+      }
+    }
+    for (const a of parsed.zayavky ?? []) {
+      for (const name of people(a.who)) {
+        persons[name] ??= { days: new Set(), work: {} };
+        persons[name].days.add(day);
+        persons[name].work["Заявки"] = (persons[name].work["Заявки"] ?? 0) + 1;
+      }
+    }
+    daily.push({ day, to: dayTo, zayavky: z });
+  }
+
+  const team = Object.entries(persons)
+    .map(([name, p]) => ({ name, days: p.days.size, work: p.work }))
+    .filter((p) => p.days >= 3)
+    .sort((a, b) => (b.work["ТО"] ?? 0) - (a.work["ТО"] ?? 0));
+
+  return {
+    since: rows[0]?.day ?? null,
+    until: rows.at(-1)?.day ?? null,
+    days: rows.length,
+    total: { "Заявки": zayavkyTotal, ...total },
+    months,
+    team,
+    daily,
+  };
+}
+
+async function handleData(req: Request, url: URL): Promise<Response | null> {
+  if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+
+  if (url.searchParams.has("stats")) {
+    const user = await telegramUser(req.headers.get("x-init-data"));
+    if (!user) return json({ error: "Відкрий застосунок через Петровича в Telegram" }, 401);
+    try {
+      return json(await buildStats());
+    } catch (e) {
+      return json({ error: String(e) }, 500);
+    }
+  }
+
+  const admin = req.headers.get("x-tick-secret") === WEBHOOK_SECRET;
+
+  if (url.searchParams.has("import")) {
+    if (!admin) return new Response("forbidden", { status: 401 });
+    const items = (await req.json()) as { message_id: number; author: string; text: string; sent_at: string }[];
+    const rows = items.map((r) => ({
+      chat_id: CHAT_ID,
+      message_id: r.message_id,
+      user_id: null,
+      author: r.author,
+      text: r.text,
+      sent_at: r.sent_at,
+      day: kyiv(new Date(r.sent_at)).day,
+    }));
+    const { error } = await db.from("reports").upsert(rows, { ignoreDuplicates: true });
+    return json({ ok: !error, error: error?.message, count: rows.length });
+  }
+
+  if (url.searchParams.has("backfill")) {
+    if (!admin) return new Response("forbidden", { status: 401 });
+    const day = url.searchParams.get("day") ?? "";
+    if (!url.searchParams.has("force")) {
+      const { data } = await db.from("day_stats").select("day").eq("chat_id", CHAT_ID).eq("day", day).maybeSingle();
+      if (data) return json({ ok: true, skipped: true });
+    }
+    const { data: reports } = await db.from("reports").select("author,text,sent_at")
+      .eq("chat_id", CHAT_ID).eq("day", day).order("sent_at");
+    if (!reports?.length) return json({ ok: false, error: "no reports" });
+    lastError = "";
+    const text = await summarize(day, reports as Report[]);
+    return json({ ok: !!text, error: text ? undefined : lastError });
+  }
+
+  return null;
+}
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
+
+  const data = await handleData(req, url);
+  if (data) return data;
 
   if (url.searchParams.has("tick")) {
     if (req.headers.get("x-tick-secret") !== WEBHOOK_SECRET) {

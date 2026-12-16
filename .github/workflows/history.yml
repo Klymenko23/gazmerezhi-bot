@@ -1,0 +1,55 @@
+name: Import history
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Перерахувати всі дні заново"
+        type: boolean
+        default: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+      FORCE: ${{ inputs.force }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import and parse
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          base = f"https://{os.environ['PROJECT_REF']}.supabase.co/functions/v1/report-bot"
+          hdr = {"x-tick-secret": os.environ["WEBHOOK_SECRET"], "Content-Type": "application/json"}
+
+          def call(q, body=None):
+              req = urllib.request.Request(base + q, data=json.dumps(body).encode() if body is not None else b"{}", headers=hdr, method="POST")
+              try:
+                  with urllib.request.urlopen(req, timeout=170) as r:
+                      return json.loads(r.read())
+              except Exception as e:
+                  return {"ok": False, "error": str(e)}
+
+          items = json.load(open("data/history.json"))
+          for i in range(0, len(items), 200):
+              print("import", i, call("?import", items[i:i+200]), flush=True)
+
+          days = sorted({x["sent_at"][:10] for x in items})
+          force = "&force=1" if os.environ.get("FORCE") == "true" else ""
+          failed = []
+          for n, day in enumerate(days):
+              for attempt in range(3):
+                  r = call(f"?backfill&day={day}{force}")
+                  if r.get("ok"):
+                      break
+                  time.sleep(20)
+              print(n + 1, "/", len(days), day, r, flush=True)
+              if not r.get("ok"):
+                  failed.append(day)
+              if not r.get("skipped"):
+                  time.sleep(4)
+          print("failed:", failed)
+          PY

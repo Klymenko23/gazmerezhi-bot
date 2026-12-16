@@ -22,19 +22,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: supabase/setup-cli@v1
+      - uses: actions/setup-node@v4
         with:
-          version: latest
+          node-version: 22
 
       - name: Deploy function
-        run: supabase functions deploy report-bot --project-ref "$PROJECT_REF" --no-verify-jwt --yes
+        run: npx -y supabase@latest functions deploy report-bot --project-ref "$PROJECT_REF" --no-verify-jwt --yes
 
       - name: Set secrets
         run: |
           args="BOT_TOKEN=$BOT_TOKEN GEMINI_API_KEY=$GEMINI_API_KEY WEBHOOK_SECRET=$WEBHOOK_SECRET"
           if [ -n "$CHAT_ID" ]; then args="$args CHAT_ID=$CHAT_ID"; fi
           if [ -n "$THREAD_ID" ]; then args="$args THREAD_ID=$THREAD_ID"; fi
-          supabase secrets set $args --project-ref "$PROJECT_REF" --yes
+          npx -y supabase@latest secrets set $args --project-ref "$PROJECT_REF" --yes
 
       - name: Set Telegram webhook
         run: |
