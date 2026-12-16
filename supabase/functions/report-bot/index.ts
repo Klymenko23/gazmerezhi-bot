@@ -104,7 +104,9 @@ ${list}`;
     },
   );
   if (!res.ok) {
-    console.error("gemini", res.status, await res.text());
+    const body = await res.text();
+    console.error("gemini", res.status, body);
+    lastError = `Gemini ${res.status}: ${body.slice(0, 300)}`;
     return null;
   }
   const json = await res.json();
@@ -115,21 +117,25 @@ ${list}`;
   return text || null;
 }
 
-async function refresh(day: string) {
+let lastError = "";
+
+async function refresh(day: string): Promise<boolean> {
+  lastError = "";
   const started = new Date();
   const row = await getRow(day);
-  if (row && row.updates >= MAX_UPDATES) return;
+  if (row && row.updates >= MAX_UPDATES) { lastError = "ліміт оновлень за день"; return false; }
 
-  const { data: reports } = await db
+  const { data: reports, error: rErr } = await db
     .from("reports")
     .select("author,text,sent_at")
     .eq("chat_id", CHAT_ID)
     .eq("day", day)
     .order("sent_at");
-  if (!reports?.length) return;
+  if (rErr) { lastError = "база: " + rErr.message; return false; }
+  if (!reports?.length) { lastError = `за ${day} звітів у базі немає`; return false; }
 
   const summary = await summarize(day, reports as Report[]);
-  if (!summary) return;
+  if (!summary) { lastError ||= "Gemini повернув порожню відповідь"; return false; }
 
   const sent = await tg("sendMessage", {
     chat_id: CHAT_ID,
@@ -137,7 +143,7 @@ async function refresh(day: string) {
     message_thread_id: THREAD_ID,
     disable_notification: true,
   });
-  if (!sent.ok) return;
+  if (!sent.ok) { lastError = "Telegram: " + sent.description; return false; }
 
   if (row?.message_id) {
     await tg("deleteMessage", { chat_id: CHAT_ID, message_id: row.message_id });
@@ -151,7 +157,7 @@ async function refresh(day: string) {
       dirty: false,
       updates: 0,
     });
-    return;
+    return true;
   }
 
   await db
@@ -167,6 +173,7 @@ async function refresh(day: string) {
     .eq("chat_id", CHAT_ID)
     .eq("day", day)
     .or(`last_report_at.is.null,last_report_at.lt.${started.toISOString()}`);
+  return true;
 }
 
 async function tick() {
@@ -193,8 +200,8 @@ async function onPrivate(msg: any, text: string | undefined) {
   if (!msg.from || !CHAT_ID || !(await isGroupAdmin(msg.from.id))) return;
 
   if (text?.startsWith("/pidsumok")) {
-    await refresh(kyiv().day);
-    await tg("sendMessage", { chat_id: msg.chat.id, text: "Підсумок оновлено" });
+    const ok = await refresh(kyiv().day);
+    await tg("sendMessage", { chat_id: msg.chat.id, text: ok ? "Підсумок оновлено" : "Не вийшло: " + lastError });
     return;
   }
 
@@ -262,7 +269,15 @@ async function onUpdate(update: any) {
 
   if (text?.startsWith("/pidsumok")) {
     await tg("deleteMessage", { chat_id: CHAT_ID, message_id: msg.message_id });
-    await refresh(kyiv().day);
+    const ok = await refresh(kyiv().day);
+    if (!ok) {
+      await tg("sendMessage", {
+        chat_id: CHAT_ID,
+        message_thread_id: THREAD_ID,
+        disable_notification: true,
+        text: "Петрович: не вийшло зробити підсумок. " + lastError,
+      });
+    }
     return;
   }
 
