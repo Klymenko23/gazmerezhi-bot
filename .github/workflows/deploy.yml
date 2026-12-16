@@ -1,0 +1,42 @@
+name: Deploy bot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "supabase/functions/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+      CHAT_ID: ${{ secrets.CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy function
+        run: supabase functions deploy report-bot --project-ref "$PROJECT_REF" --no-verify-jwt
+
+      - name: Set secrets
+        run: |
+          args="BOT_TOKEN=$BOT_TOKEN GEMINI_API_KEY=$GEMINI_API_KEY WEBHOOK_SECRET=$WEBHOOK_SECRET"
+          if [ -n "$CHAT_ID" ]; then args="$args CHAT_ID=$CHAT_ID"; fi
+          supabase secrets set $args --project-ref "$PROJECT_REF"
+
+      - name: Set Telegram webhook
+        run: |
+          curl -sS "https://api.telegram.org/bot$BOT_TOKEN/setWebhook" \
+            --data-urlencode "url=https://$PROJECT_REF.supabase.co/functions/v1/report-bot" \
+            --data-urlencode "secret_token=$WEBHOOK_SECRET" \
+            --data-urlencode 'allowed_updates=["message","edited_message"]'
