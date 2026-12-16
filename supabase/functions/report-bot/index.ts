@@ -392,6 +392,7 @@ async function onUpdate(update: any) {
 
   if (text?.startsWith("/pidsumok")) {
     await tg("deleteMessage", { chat_id: CHAT_ID, message_id: msg.message_id });
+    if (!msg.from || !(await isGroupAdmin(msg.from.id))) return;
     const ok = await refresh(kyiv().day, true);
     if (!ok) {
       await tg("sendMessage", {
