@@ -1,27 +1,23 @@
--- Запускати в SQL Editor після деплою функції.
--- Замінити PROJECT_REF і WEBHOOK_SECRET на свої значення.
+-- Запускати в SQL Editor. pg_cron працює за UTC, тому час подвоєно під зимовий і літній час.
+-- Функція сама дивиться на київський час: підсумок о 16:40, оновлення о 19:00, якщо хтось дописав.
 
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
-select cron.schedule(
-  'report-bot-tick',
-  '* 13-23 * * *',
-  $$
+select cron.unschedule(jobid) from cron.job where jobname like 'report-bot%';
+
+select cron.schedule('report-bot-1640', '40 13,14 * * *', $$
   select net.http_post(
     url := 'https://PROJECT_REF.supabase.co/functions/v1/report-bot?tick=1',
-    headers := '{"Content-Type": "application/json", "x-tick-secret": "WEBHOOK_SECRET"}'::jsonb,
+    headers := '{"Content-Type":"application/json","x-tick-secret":"WEBHOOK_SECRET"}'::jsonb,
     body := '{}'::jsonb
   );
-  $$
-);
+$$);
 
--- прибрати старі звіти раз на тиждень
-select cron.schedule(
-  'report-bot-cleanup',
-  '0 3 * * 0',
-  $$
-  delete from reports where day < current_date - 60;
-  delete from summaries where day < current_date - 60;
-  $$
-);
+select cron.schedule('report-bot-1900', '0 16,17 * * *', $$
+  select net.http_post(
+    url := 'https://PROJECT_REF.supabase.co/functions/v1/report-bot?tick=1',
+    headers := '{"Content-Type":"application/json","x-tick-secret":"WEBHOOK_SECRET"}'::jsonb,
+    body := '{}'::jsonb
+  );
+$$);
