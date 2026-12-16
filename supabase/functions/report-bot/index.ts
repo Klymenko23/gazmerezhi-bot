@@ -501,7 +501,7 @@ async function buildStats() {
 
   const total: Record<string, number> = {};
   const months: Record<string, Record<string, number>> = {};
-  const persons: Record<string, { days: Set<string>; work: Record<string, number> }> = {};
+  const persons: Record<string, { days: Set<string>; work: Record<string, number>; months: Record<string, Record<string, number>> }> = {};
   const daily: { day: string; to: number; zayavky: number }[] = [];
   let zayavkyTotal = 0;
 
@@ -519,23 +519,27 @@ async function buildStats() {
       months[month][c.type] = (months[month][c.type] ?? 0) + n;
       if (c.type === "ТО") dayTo += n;
       for (const name of people(c.who)) {
-        persons[name] ??= { days: new Set(), work: {} };
+        persons[name] ??= { days: new Set(), work: {}, months: {} };
         persons[name].days.add(day);
         persons[name].work[c.type] = (persons[name].work[c.type] ?? 0) + n;
+        persons[name].months[month] ??= {};
+        persons[name].months[month][c.type] = (persons[name].months[month][c.type] ?? 0) + n;
       }
     }
     for (const a of parsed.zayavky ?? []) {
       for (const name of people(a.who)) {
-        persons[name] ??= { days: new Set(), work: {} };
+        persons[name] ??= { days: new Set(), work: {}, months: {} };
         persons[name].days.add(day);
         persons[name].work["Заявки"] = (persons[name].work["Заявки"] ?? 0) + 1;
+        persons[name].months[month] ??= {};
+        persons[name].months[month]["Заявки"] = (persons[name].months[month]["Заявки"] ?? 0) + 1;
       }
     }
     daily.push({ day, to: dayTo, zayavky: z });
   }
 
   const team = Object.entries(persons)
-    .map(([name, p]) => ({ name, days: p.days.size, work: p.work }))
+    .map(([name, p]) => ({ name, days: p.days.size, work: p.work, months: p.months }))
     .filter((p) => p.days >= 3)
     .sort((a, b) => (b.work["ТО"] ?? 0) - (a.work["ТО"] ?? 0));
 
