@@ -6,7 +6,7 @@ const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY")!;
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash";
 const CHAT_ID = Number(Deno.env.get("CHAT_ID") ?? 0);
 const SUMMARY_TIME = Deno.env.get("SUMMARY_TIME") ?? "16:40";
-const QUIET_MINUTES = Number(Deno.env.get("QUIET_MINUTES") ?? 0);
+const QUIET_MINUTES = Number(Deno.env.get("QUIET_MINUTES") ?? 10);
 const MAX_UPDATES = Number(Deno.env.get("MAX_UPDATES") ?? 15);
 const TZ = "Europe/Kyiv";
 
