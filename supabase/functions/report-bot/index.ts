@@ -5,6 +5,7 @@ const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET")!;
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY")!;
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash";
 const CHAT_ID = Number(Deno.env.get("CHAT_ID") ?? 0);
+const THREAD_ID = Number(Deno.env.get("THREAD_ID") ?? 0) || undefined;
 const SUMMARY_TIME = Deno.env.get("SUMMARY_TIME") ?? "16:40";
 const QUIET_MINUTES = Number(Deno.env.get("QUIET_MINUTES") ?? 10);
 const MAX_UPDATES = Number(Deno.env.get("MAX_UPDATES") ?? 15);
@@ -129,6 +130,7 @@ async function refresh(day: string) {
   const sent = await tg("sendMessage", {
     chat_id: CHAT_ID,
     text: summary.slice(0, 4000),
+    message_thread_id: THREAD_ID,
     disable_notification: true,
   });
   if (!sent.ok) return;
@@ -238,7 +240,12 @@ async function onUpdate(update: any) {
   const text: string | undefined = msg.text ?? msg.caption;
 
   if (text?.startsWith("/chatid")) {
-    await tg("sendMessage", { chat_id: msg.chat.id, text: String(msg.chat.id) });
+    const thread = msg.is_topic_message ? msg.message_thread_id : undefined;
+    await tg("sendMessage", {
+      chat_id: msg.chat.id,
+      message_thread_id: thread,
+      text: `CHAT_ID: ${msg.chat.id}` + (thread ? `\nTHREAD_ID: ${thread}` : ""),
+    });
     return;
   }
 
@@ -256,6 +263,7 @@ async function onUpdate(update: any) {
   }
 
   if (!text?.trim() || text.startsWith("/")) return;
+  if (THREAD_ID && msg.message_thread_id !== THREAD_ID) return;
 
   const sentAt = new Date(msg.date * 1000);
   const day = kyiv(sentAt).day;
