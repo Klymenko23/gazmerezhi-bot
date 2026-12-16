@@ -64,35 +64,123 @@ async function getRow(day: string): Promise<SummaryRow | null> {
   return data as SummaryRow | null;
 }
 
+type Parsed = {
+  zayavky?: { address: string; work: string; who: string }[];
+  to?: { who: string; count: number; places?: string }[];
+  dogovory?: { who: string; count: number; details?: string }[];
+  other?: { type: string; address?: string; who: string; count?: number }[];
+  counts?: { who: string; type: string; count: number }[];
+};
+
+const ORDER = ["ТО", "Відновлення", "Пуск ПГ", "Пуск ОК", "Припинення", "Пуск стояка", "Опломбування", "Укладання договорів"];
+
+const esc = (t: unknown) =>
+  String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").trim();
+
+function render(day: string, p: Parsed): string {
+  const [y, m, d] = day.split("-");
+  const out: string[] = [`📋 <b>Загальний звіт за ${d}.${m}.${y}</b>`];
+
+  const z = p.zayavky ?? [];
+  if (z.length) {
+    out.push("", `🛠 <b>Заявки: ${z.length}</b>`);
+    const byWho = new Map<string, typeof z>();
+    for (const a of z) byWho.set(a.who, [...(byWho.get(a.who) ?? []), a]);
+    for (const [who, items] of byWho) {
+      out.push(`👷 <i>${esc(who)}</i>`);
+      for (const a of items) out.push(`   • ${esc(a.address)}: ${esc(a.work)}`);
+    }
+  }
+
+  const to = (p.to ?? []).filter((t) => Number(t.count) > 0);
+  if (to.length) {
+    const sum = to.reduce((s, t) => s + Number(t.count), 0);
+    out.push("", `🔥 <b>ТО фіз. осіб: ${sum}</b>`);
+    for (const t of to) {
+      out.push(`   • ${esc(t.who)}: <b>${Number(t.count)}</b>${t.places ? ` <i>(${esc(t.places)})</i>` : ""}`);
+    }
+  }
+
+  const dg = (p.dogovory ?? []).filter((t) => Number(t.count) > 0);
+  if (dg.length) {
+    const sum = dg.reduce((s, t) => s + Number(t.count), 0);
+    out.push("", `📝 <b>Укладання договорів: ${sum}</b>`);
+    for (const t of dg) out.push(`   • ${esc(t.who)}: <b>${Number(t.count)}</b>${t.details ? ` <i>(${esc(t.details)})</i>` : ""}`);
+  }
+
+  const other = p.other ?? [];
+  if (other.length) {
+    out.push("", `🔩 <b>Інші роботи</b>`);
+    for (const o of other) {
+      const n = Number(o.count) > 1 ? `: <b>${Number(o.count)}</b>` : "";
+      out.push(`   • ${esc(o.type)}${o.address ? `, ${esc(o.address)}` : ""}${n} <i>(${esc(o.who)})</i>`);
+    }
+  }
+
+  const totals = new Map<string, number>();
+  for (const c of p.counts ?? []) {
+    const n = Number(c.count);
+    if (!c.type || !Number.isFinite(n) || n <= 0) continue;
+    totals.set(c.type, (totals.get(c.type) ?? 0) + n);
+  }
+  if (totals.size) {
+    const keys = [...totals.keys()].sort((a, b) => {
+      const ia = ORDER.indexOf(a), ib = ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    out.push("", "━━━━━━━━━━━━━━", `📊 <b>Разом за день</b>`);
+    for (const k of keys) out.push(`${esc(k)}: <b>${totals.get(k)}</b>`);
+  }
+
+  out.push("", `<i>Оновлено о ${kyiv().time}</i>`);
+  return out.join("\n");
+}
+
 async function summarize(day: string, reports: Report[]): Promise<string | null> {
   const [y, m, d] = day.split("-");
   const list = reports
-    .map((r) => `[${kyiv(new Date(r.sent_at)).time}] ${r.author}:\n${r.text}`)
-    .join("\n\n");
+    .map((r) => `[${kyiv(new Date(r.sent_at)).time}] акаунт: ${r.author}\n${r.text}`)
+    .join("\n\n---\n\n");
 
-  const prompt = `Ти ведеш облік робіт у робочій групі служби ВБГО газових мереж.
-Нижче повідомлення слюсарів за ${d}.${m}.${y}. Кожен пише по-своєму, без шаблону.
+  const prompt = `Ти розбираєш звіти слюсарів служби ВБГО газових мереж за ${d}.${m}.${y}. Кожен пише по-своєму.
 
-Скорочення у звітах: ТО технічне обслуговування, ПГ газова плита, ОК опалювальний котел, ГК газовий котел, ЦОК заявки з центру обслуговування клієнтів, "пуск ПГ" і "пуск ОК" це пуск газу на прилад.
-Хто виконав: бери прізвище з тексту звіту (часто воно в першому рядку). Ім'я акаунта бери тільки якщо в тексті прізвища немає. Якщо працювала бригада з кількох людей, пиши всі прізвища.
+Скорочення: ТО технічне обслуговування, ПГ газова плита, ОК опалювальний котел, ГК газовий котел, ЦОК центр обслуговування клієнтів. "ПГ" або "пуск ПГ" у заявці означає пуск ПГ, "ОК" або "пуск ОК" означає пуск ОК, "пуск газу" окремо не рахуй.
 
-Склади загальний звіт за день:
-- перший рядок: Загальний звіт за ${d}.${m}.${y}
-- далі блок Заявки: кількість. Під ним кожна заявка окремим пунктом «• адреса: що зроблено (прізвище)»
-- далі блок ТО фіз. осіб: кількість. Під ним по пункту на кожного слюсаря або бригаду «• прізвище: кількість», а якщо ТО було за конкретними адресами, вкажи адреси
-- далі блок Укладання договорів, якщо такі є
-- далі інші роботи, якщо є: пуск стояків, припинення, опломбування, переноси тощо, теж з адресами і прізвищами
-- в кінці блок Разом за день: підсумуй по всіх слюсарях однакові види робіт (ТО, Відновлення, Пуск ПГ, Пуск ОК, Припинення, Пуск стояків тощо), кожен вид з нового рядка «• вид: число». Рахуй уважно, перевір суму двічі
-- блоки, яких у звітах немає, не пиши
-- між блоками порожній рядок
-- повідомлення, що не є звітом (питання, привітання, жарти), пропусти
-- нічого не вигадуй і не додавай від себе, тільки те що написано
-- без markdown і без зірочок, звичайний текст
+Хто виконав (who): коротко, тільки прізвище або прізвища з тексту звіту, через кому. Ім'я акаунта бери тільки якщо в тексті прізвища немає, і тоді теж тільки прізвище.
 
-Повідомлення:
+Поверни JSON:
+{
+  "zayavky": [{"address": "адреса", "work": "що зроблено коротко", "who": "прізвище"}],
+  "to": [{"who": "прізвище або бригада", "count": число, "places": "села або адреси, якщо вказані"}],
+  "dogovory": [{"who": "прізвище", "count": число, "details": "якщо є"}],
+  "other": [{"type": "вид роботи", "address": "адреса", "who": "прізвище", "count": число}],
+  "counts": [{"who": "прізвище", "type": "вид", "count": число}]
+}
+
+Правила:
+- zayavky: кожна заявка (зазвичай пронумерована адреса з роботами) окремо. Пуск стояка це не заявка, він іде в other
+- to: лише планове ТО фіз. осіб, яке слюсар вказав окремим рядком (наприклад "ТО фіз осіб 7"). ТО всередині заявок сюди НЕ додавай
+- other: пуск стояків, припинення, опломбування, переноси, відключення та інше, що не заявка і не планове ТО
+- counts: для кожного слюсаря або бригади кількість кожного виду роботи за день. Види пиши саме так: ТО, Відновлення, Пуск ПГ, Пуск ОК, Припинення, Пуск стояка, Опломбування, Укладання договорів, а інші своїми словами. ТО тут це все ТО людини разом: і планове, і в заявках. Якщо слюсар сам написав підсумок (Разом, Підсумок, В підсумку), бери числа з його підсумку
+- повідомлення, що не є звітом, пропусти
+- нічого не вигадуй
+
+Звіти:
 
 ${list}`;
 
+  const raw = await callGemini(prompt);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim()) as Parsed;
+    return render(day, parsed);
+  } catch (e) {
+    lastError = "не вдалося розібрати відповідь Gemini: " + String(e).slice(0, 150);
+    return null;
+  }
+}
+
+async function callGemini(prompt: string): Promise<string | null> {
   const models = [GEMINI_MODEL, ...FALLBACK_MODELS.filter((x) => x !== GEMINI_MODEL)];
   for (const model of models) {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -103,13 +191,14 @@ ${list}`;
           headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.2 },
+            generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
           }),
         },
       );
       if (res.ok) {
         const json = await res.json();
         const text = (json.candidates?.[0]?.content?.parts ?? [])
+          .filter((p: { thought?: boolean }) => !p.thought)
           .map((p: { text?: string }) => p.text ?? "")
           .join("")
           .trim();
@@ -133,7 +222,7 @@ ${list}`;
 
 let lastError = "";
 
-async function refresh(day: string): Promise<boolean> {
+async function refresh(day: string, edit = false): Promise<boolean> {
   lastError = "";
   const started = new Date();
   const row = await getRow(day);
@@ -151,9 +240,24 @@ async function refresh(day: string): Promise<boolean> {
   const summary = await summarize(day, reports as Report[]);
   if (!summary) { lastError ||= "Gemini повернув порожню відповідь"; return false; }
 
+  if (edit && row?.message_id) {
+    const ed = await tg("editMessageText", {
+      chat_id: CHAT_ID,
+      message_id: row.message_id,
+      text: summary.slice(0, 4000),
+      parse_mode: "HTML",
+    });
+    if (ed.ok || String(ed.description).includes("not modified")) {
+      await db.from("summaries").update({ dirty: false, updates: row.updates + 1 })
+        .eq("chat_id", CHAT_ID).eq("day", day);
+      return true;
+    }
+  }
+
   const sent = await tg("sendMessage", {
     chat_id: CHAT_ID,
     text: summary.slice(0, 4000),
+    parse_mode: "HTML",
     message_thread_id: THREAD_ID,
     disable_notification: true,
   });
@@ -214,7 +318,7 @@ async function onPrivate(msg: any, text: string | undefined) {
   if (!msg.from || !CHAT_ID || !(await isGroupAdmin(msg.from.id))) return;
 
   if (text?.startsWith("/pidsumok")) {
-    const ok = await refresh(kyiv().day);
+    const ok = await refresh(kyiv().day, true);
     await tg("sendMessage", { chat_id: msg.chat.id, text: ok ? "Підсумок оновлено" : "Не вийшло: " + lastError });
     return;
   }
@@ -283,7 +387,7 @@ async function onUpdate(update: any) {
 
   if (text?.startsWith("/pidsumok")) {
     await tg("deleteMessage", { chat_id: CHAT_ID, message_id: msg.message_id });
-    const ok = await refresh(kyiv().day);
+    const ok = await refresh(kyiv().day, true);
     if (!ok) {
       await tg("sendMessage", {
         chat_id: CHAT_ID,
