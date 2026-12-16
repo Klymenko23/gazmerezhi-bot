@@ -7,6 +7,7 @@ const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
 const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash", "gemini-flash-latest", "gemini-flash-lite-latest"];
 const CHAT_ID = Number(Deno.env.get("CHAT_ID") ?? 0);
 const THREAD_ID = Number(Deno.env.get("THREAD_ID") ?? 0) || undefined;
+const DVK_THREAD_ID = Number(Deno.env.get("DVK_THREAD_ID") ?? 23);
 const SUMMARY_TIME = Deno.env.get("SUMMARY_TIME") ?? "16:40";
 const QUIET_MINUTES = Number(Deno.env.get("QUIET_MINUTES") ?? 10);
 const MAX_UPDATES = Number(Deno.env.get("MAX_UPDATES") ?? 15);
@@ -77,7 +78,7 @@ const ORDER = ["ТО", "Акти ДВК", "Показники", "Недопус�
 const esc = (t: unknown) =>
   String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").trim();
 
-function render(day: string, p: Parsed): string {
+function render(day: string, p: Parsed, dvk = 0): string {
   const [y, m, d] = day.split("-");
   const out: string[] = [`📋 <b>Загальний звіт за ${d}.${m}.${y}</b>`];
 
@@ -128,6 +129,8 @@ function render(day: string, p: Parsed): string {
     if (!c.type || !Number.isFinite(n) || n <= 0) continue;
     totals.set(c.type, (totals.get(c.type) ?? 0) + n);
   }
+  totals.delete("Акти ДВК");
+  if (dvk > 0) totals.set("Акти ДВК", dvk);
   if (totals.size) {
     const keys = [...totals.keys()].sort((a, b) => {
       const ia = ORDER.indexOf(a), ib = ORDER.indexOf(b);
@@ -186,7 +189,9 @@ ${list}`;
       updated_at: new Date().toISOString(),
     });
     if (error) console.error("day_stats", error.message);
-    return render(day, parsed);
+    const { count } = await db.from("dvk").select("message_id", { count: "exact", head: true })
+      .eq("chat_id", CHAT_ID).eq("day", day);
+    return render(day, parsed, count ?? 0);
   } catch (e) {
     lastError = "не вдалося розібрати відповідь Gemini: " + String(e).slice(0, 150);
     return null;
@@ -413,6 +418,16 @@ async function onUpdate(update: any) {
     return;
   }
 
+  if (msg.message_thread_id === DVK_THREAD_ID && (msg.photo || msg.document)) {
+    const sentAt = new Date(msg.date * 1000);
+    const author = [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") || msg.from?.username || "Без імені";
+    await db.from("dvk").upsert({
+      chat_id: CHAT_ID, message_id: msg.message_id, user_id: msg.from?.id ?? null,
+      author, sent_at: sentAt.toISOString(), day: kyiv(sentAt).day,
+    }, { ignoreDuplicates: true });
+    return;
+  }
+
   if (!text?.trim() || text.startsWith("/")) return;
   if (THREAD_ID && msg.message_thread_id !== THREAD_ID) return;
 
@@ -538,9 +553,32 @@ async function buildStats() {
     daily.push({ day, to: dayTo, zayavky: z });
   }
 
+  // акти ДВК з окремої теми: 1 фото = 1 акт
+  for (const k of Object.keys(total)) if (k === "Акти ДВК") delete total[k];
+  for (const m of Object.values(months)) delete m["Акти ДВК"];
+  for (const p of Object.values(persons)) { delete p.work["Акти ДВК"]; for (const mm of Object.values(p.months)) delete mm["Акти ДВК"]; }
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("dvk").select("day,author")
+      .eq("chat_id", CHAT_ID).order("day").range(from, from + 999);
+    if (error) break;
+    for (const r of data as { day: string; author: string }[]) {
+      const month = r.day.slice(0, 7);
+      total["Акти ДВК"] = (total["Акти ДВК"] ?? 0) + 1;
+      months[month] ??= {};
+      months[month]["Акти ДВК"] = (months[month]["Акти ДВК"] ?? 0) + 1;
+      const name = surname(r.author);
+      if (!name) continue;
+      persons[name] ??= { days: new Set(), work: {}, months: {} };
+      persons[name].work["Акти ДВК"] = (persons[name].work["Акти ДВК"] ?? 0) + 1;
+      persons[name].months[month] ??= {};
+      persons[name].months[month]["Акти ДВК"] = (persons[name].months[month]["Акти ДВК"] ?? 0) + 1;
+    }
+    if (!data || data.length < 1000) break;
+  }
+
   const team = Object.entries(persons)
     .map(([name, p]) => ({ name, days: p.days.size, work: p.work, months: p.months }))
-    .filter((p) => p.days >= 3)
+    .filter((p) => p.days >= 3 || (p.work["Акти ДВК"] ?? 0) >= 5)
     .sort((a, b) => (b.work["ТО"] ?? 0) - (a.work["ТО"] ?? 0));
 
   return {
@@ -582,6 +620,17 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
       day: kyiv(new Date(r.sent_at)).day,
     }));
     const { error } = await db.from("reports").upsert(rows, { ignoreDuplicates: true });
+    return json({ ok: !error, error: error?.message, count: rows.length });
+  }
+
+  if (url.searchParams.has("import_dvk")) {
+    if (!admin) return new Response("forbidden", { status: 401 });
+    const items = (await req.json()) as { message_id: number; author: string; sent_at: string }[];
+    const rows = items.map((r) => ({
+      chat_id: CHAT_ID, message_id: r.message_id, user_id: null, author: r.author,
+      sent_at: r.sent_at, day: kyiv(new Date(r.sent_at)).day,
+    }));
+    const { error } = await db.from("dvk").upsert(rows, { ignoreDuplicates: true });
     return json({ ok: !error, error: error?.message, count: rows.length });
   }
 

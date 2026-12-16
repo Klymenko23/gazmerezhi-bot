@@ -1,0 +1,25 @@
+name: Import DVK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    env:
+      PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          base = f"https://{os.environ['PROJECT_REF']}.supabase.co/functions/v1/report-bot?import_dvk"
+          hdr = {"x-tick-secret": os.environ["WEBHOOK_SECRET"], "Content-Type": "application/json"}
+          items = json.load(open("data/dvk.json"))
+          for i in range(0, len(items), 300):
+              req = urllib.request.Request(base, data=json.dumps(items[i:i+300]).encode(), headers=hdr, method="POST")
+              with urllib.request.urlopen(req, timeout=120) as r:
+                  print(i, r.read().decode(), flush=True)
+          PY
