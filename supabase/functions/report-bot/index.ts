@@ -1,0 +1,245 @@
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const BOT_TOKEN = Deno.env.get("BOT_TOKEN")!;
+const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET")!;
+const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY")!;
+const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash";
+const CHAT_ID = Number(Deno.env.get("CHAT_ID") ?? 0);
+const SUMMARY_TIME = Deno.env.get("SUMMARY_TIME") ?? "16:30";
+const QUIET_MINUTES = Number(Deno.env.get("QUIET_MINUTES") ?? 10);
+const MAX_UPDATES = Number(Deno.env.get("MAX_UPDATES") ?? 15);
+const TZ = "Europe/Kyiv";
+
+const db = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  { auth: { persistSession: false } },
+);
+
+type Report = { author: string; text: string; sent_at: string };
+type SummaryRow = {
+  chat_id: number;
+  day: string;
+  message_id: number | null;
+  dirty: boolean;
+  last_report_at: string | null;
+  updates: number;
+};
+
+function kyiv(d = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const p = Object.fromEntries(parts.map((x) => [x.type, x.value]));
+  const hour = p.hour === "24" ? "00" : p.hour;
+  return { day: `${p.year}-${p.month}-${p.day}`, time: `${hour}:${p.minute}` };
+}
+
+async function tg(method: string, body: Record<string, unknown>) {
+  const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json();
+  if (!json.ok) console.error(method, json.description);
+  return json;
+}
+
+async function getRow(day: string): Promise<SummaryRow | null> {
+  const { data } = await db
+    .from("summaries")
+    .select("*")
+    .eq("chat_id", CHAT_ID)
+    .eq("day", day)
+    .maybeSingle();
+  return data as SummaryRow | null;
+}
+
+async function summarize(day: string, reports: Report[]): Promise<string | null> {
+  const [y, m, d] = day.split("-");
+  const list = reports
+    .map((r) => `[${kyiv(new Date(r.sent_at)).time}] ${r.author}:\n${r.text}`)
+    .join("\n\n");
+
+  const prompt = `Ти ведеш облік робіт у робочій групі служби ВБГО газових мереж.
+Нижче повідомлення слюсарів за ${d}.${m}.${y}. Кожен пише по-своєму, без шаблону.
+
+Склади підсумок роботи за день:
+- перший рядок: Підсумки роботи за ${d}.${m}.${y}
+- далі окремий блок на кожного слюсаря: ім'я, а під ним коротко що зроблено (адреси, види робіт, кількість), кожен пункт з нового рядка і починається з «• »
+- якщо людина писала кілька разів, об'єднай усе в один її блок
+- між блоками порожній рядок
+- повідомлення, що не є звітом (питання, привітання, жарти), пропусти
+- нічого не вигадуй і не додавай від себе, тільки те що написано
+- без markdown і без зірочок, звичайний текст
+
+Повідомлення:
+
+${list}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.2 },
+      }),
+    },
+  );
+  if (!res.ok) {
+    console.error("gemini", res.status, await res.text());
+    return null;
+  }
+  const json = await res.json();
+  const text = (json.candidates?.[0]?.content?.parts ?? [])
+    .map((p: { text?: string }) => p.text ?? "")
+    .join("")
+    .trim();
+  return text || null;
+}
+
+async function refresh(day: string) {
+  const started = new Date();
+  const row = await getRow(day);
+  if (row && row.updates >= MAX_UPDATES) return;
+
+  const { data: reports } = await db
+    .from("reports")
+    .select("author,text,sent_at")
+    .eq("chat_id", CHAT_ID)
+    .eq("day", day)
+    .order("sent_at");
+  if (!reports?.length) return;
+
+  const summary = await summarize(day, reports as Report[]);
+  if (!summary) return;
+
+  const sent = await tg("sendMessage", {
+    chat_id: CHAT_ID,
+    text: summary.slice(0, 4000),
+    disable_notification: true,
+  });
+  if (!sent.ok) return;
+
+  if (row?.message_id) {
+    await tg("deleteMessage", { chat_id: CHAT_ID, message_id: row.message_id });
+  }
+
+  if (!row) {
+    await db.from("summaries").insert({
+      chat_id: CHAT_ID,
+      day,
+      message_id: sent.result.message_id,
+      dirty: false,
+      updates: 0,
+    });
+    return;
+  }
+
+  await db
+    .from("summaries")
+    .update({ message_id: sent.result.message_id, updates: row.updates + 1 })
+    .eq("chat_id", CHAT_ID)
+    .eq("day", day);
+
+  // звіти, що прийшли поки робився підсумок, лишають його брудним
+  await db
+    .from("summaries")
+    .update({ dirty: false })
+    .eq("chat_id", CHAT_ID)
+    .eq("day", day)
+    .or(`last_report_at.is.null,last_report_at.lt.${started.toISOString()}`);
+}
+
+async function tick() {
+  const { day, time } = kyiv();
+  const row = await getRow(day);
+
+  if (!row) {
+    if (time >= SUMMARY_TIME) await refresh(day);
+    return;
+  }
+  if (!row.dirty || !row.last_report_at) return;
+  if (Date.now() - Date.parse(row.last_report_at) < QUIET_MINUTES * 60_000) return;
+  await refresh(day);
+}
+
+// deno-lint-ignore no-explicit-any
+async function onUpdate(update: any) {
+  const msg = update.message ?? update.edited_message;
+  if (!msg) return;
+  const text: string | undefined = msg.text ?? msg.caption;
+
+  if (text?.startsWith("/chatid")) {
+    await tg("sendMessage", { chat_id: msg.chat.id, text: String(msg.chat.id) });
+    return;
+  }
+
+  if (msg.chat.id !== CHAT_ID || msg.from?.is_bot) return;
+
+  if (text?.startsWith("/pidsumok")) {
+    await tg("deleteMessage", { chat_id: CHAT_ID, message_id: msg.message_id });
+    await refresh(kyiv().day);
+    return;
+  }
+
+  if (!text?.trim() || text.startsWith("/")) return;
+
+  const sentAt = new Date(msg.date * 1000);
+  const day = kyiv(sentAt).day;
+  const author =
+    [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ") ||
+    msg.from?.username ||
+    "Без імені";
+
+  await db.from("reports").upsert({
+    chat_id: CHAT_ID,
+    message_id: msg.message_id,
+    user_id: msg.from?.id ?? null,
+    author,
+    text,
+    sent_at: sentAt.toISOString(),
+    day,
+  });
+
+  await db
+    .from("summaries")
+    .update({ dirty: true, last_report_at: new Date().toISOString() })
+    .eq("chat_id", CHAT_ID)
+    .eq("day", day);
+}
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+
+  if (url.searchParams.has("tick")) {
+    if (req.headers.get("x-tick-secret") !== WEBHOOK_SECRET) {
+      return new Response("forbidden", { status: 401 });
+    }
+    try {
+      await tick();
+    } catch (e) {
+      console.error(e);
+    }
+    return new Response("ok");
+  }
+
+  if (req.headers.get("x-telegram-bot-api-secret-token") !== WEBHOOK_SECRET) {
+    return new Response("forbidden", { status: 401 });
+  }
+  try {
+    await onUpdate(await req.json());
+  } catch (e) {
+    console.error(e);
+  }
+  return new Response("ok");
+});

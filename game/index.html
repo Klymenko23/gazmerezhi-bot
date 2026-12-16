@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Обхід</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:#12161c; --panel:#1b2129; --line:#2a323d;
+  --pipe:#f2c230; --pipe-d:#b98d12;
+  --text:#e9edf2; --muted:#8b96a5;
+  --leak:#7fe0ff; --bad:#ff5a4e; --ok:#5fd38d; --gold:#ffd86b;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:Unbounded,system-ui,sans-serif;overflow:hidden;user-select:none}
+.app{max-width:480px;margin:0 auto;height:100%;display:flex;flex-direction:column;padding:14px 16px 18px}
+.screen{display:none;flex:1;flex-direction:column}
+.screen.on{display:flex}
+
+/* start */
+.brand{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-top:6px}
+h1{font-size:44px;line-height:.95;margin:10px 0 4px;font-weight:800}
+h1 span{color:var(--pipe)}
+.lead{color:var(--muted);font-size:13px;line-height:1.5;margin:6px 0 18px;font-family:'JetBrains Mono',monospace}
+.crew{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mate{background:var(--panel);border:2px solid var(--line);border-radius:14px;padding:12px;text-align:left;
+  color:var(--text);font-family:inherit;cursor:pointer;position:relative}
+.mate.sel{border-color:var(--pipe)}
+.mate .face{font-size:30px}
+.mate b{display:block;font-size:14px;margin:6px 0 2px}
+.mate i{display:block;font-style:normal;font-size:11px;color:var(--pipe);font-family:'JetBrains Mono',monospace}
+.mate small{display:block;color:var(--muted);font-size:10.5px;line-height:1.35;margin-top:6px;font-family:'JetBrains Mono',monospace}
+.go{margin-top:auto;background:var(--pipe);color:#1a1405;border:0;border-radius:14px;padding:18px;
+  font:800 17px Unbounded,sans-serif;cursor:pointer;box-shadow:0 5px 0 var(--pipe-d)}
+.go:active{transform:translateY(3px);box-shadow:0 2px 0 var(--pipe-d)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0 14px;font:11px 'JetBrains Mono',monospace;color:var(--muted)}
+.legend span{display:flex;align-items:center;gap:6px}
+
+/* hud */
+.hud{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.gauge{font:700 26px 'JetBrains Mono',monospace}
+.gauge small{display:block;font-size:10px;color:var(--muted);font-weight:500;letter-spacing:.1em}
+.lives{font-size:20px;letter-spacing:2px}
+.who{font-size:11px;color:var(--muted);text-align:right;font-family:'JetBrains Mono',monospace}
+.who b{color:var(--text);font-family:Unbounded;font-size:12px;display:block}
+.bar{height:6px;background:var(--line);border-radius:3px;margin:12px 0 4px;overflow:hidden}
+.bar div{height:100%;background:var(--pipe);width:100%;transition:width .2s linear}
+.shout{height:20px;font:12px 'JetBrains Mono',monospace;color:var(--pipe);text-align:center;margin:4px 0}
+
+/* field */
+.field{flex:1;position:relative;margin-top:4px}
+.field svg.pipes{position:absolute;inset:0;width:100%;height:100%}
+.grid{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(4,1fr)}
+.node{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.valve{width:62px;height:62px;border-radius:50%;background:var(--panel);border:4px solid var(--pipe);
+  display:flex;align-items:center;justify-content:center;font-size:26px;position:relative;transition:transform .08s}
+.valve::after{content:'';position:absolute;width:22px;height:6px;background:var(--pipe);border-radius:3px}
+.node.leak .valve::after,.node.to .valve::after,.node.moved .valve::after{display:none}
+.node.leak .valve{border-color:var(--leak);animation:shake .18s infinite}
+.node.to .valve{border-color:var(--gold);background:#2b2510}
+.node.moved .valve{border-color:var(--bad);background:#2a1615}
+.ring{position:absolute;width:80px;height:80px;pointer-events:none;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:4;stroke-linecap:round}
+.cloud{position:absolute;top:2px;right:14%;font-size:20px;animation:puff .9s infinite;pointer-events:none}
+.pop{position:absolute;font:700 14px 'JetBrains Mono',monospace;pointer-events:none;animation:up .7s forwards}
+.wrench{position:absolute;font-size:34px;pointer-events:none;animation:turn .35s forwards}
+.node:active .valve{transform:scale(.92)}
+@keyframes shake{0%,100%{transform:translateX(0)}50%{transform:translateX(2px)}}
+@keyframes puff{0%{opacity:.2;transform:translateY(4px) scale(.8)}50%{opacity:1}100%{opacity:0;transform:translateY(-10px) scale(1.2)}}
+@keyframes up{to{transform:translateY(-34px);opacity:0}}
+@keyframes turn{from{transform:rotate(-60deg);opacity:1}to{transform:rotate(80deg);opacity:0}}
+
+/* end */
+.end h2{font-size:34px;margin:30px 0 6px;line-height:1}
+.stats{background:var(--panel);border-radius:14px;padding:16px;margin:18px 0;font:13px/2 'JetBrains Mono',monospace}
+.stats div{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line)}
+.stats div:last-child{border:0}
+.stats b{color:var(--pipe)}
+.verdict{font:13px/1.5 'JetBrains Mono',monospace;color:var(--muted)}
+.ghost{background:none;border:2px solid var(--line);color:var(--text);border-radius:14px;padding:14px;
+  font:500 14px Unbounded,sans-serif;margin-top:10px;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <section class="screen on" id="start">
+    <div class="brand">Газмережі · Чернігівська філія</div>
+    <h1>Об<span>хід</span></h1>
+    <p class="lead">Витоки по всій ділянці. Підкрути вентиль, поки не пізно. Заявки ТО дають бонус, а переноси краще не чіпати.</p>
+    <div class="crew" id="crew"></div>
+    <div class="legend">
+      <span>💨 витік</span><span>📋 заявка ТО</span><span>🚪 перенос, не чіпай</span>
+    </div>
+    <button class="go" id="goBtn">На виклик</button>
+  </section>
+
+  <section class="screen" id="game">
+    <div class="hud">
+      <div class="gauge"><small>БАЛИ</small><span id="score">0</span></div>
+      <div class="lives" id="lives"></div>
+      <div class="who"><b id="whoName"></b><span id="combo">комбо x1</span></div>
+    </div>
+    <div class="bar"><div id="timebar"></div></div>
+    <div class="shout" id="shout"></div>
+    <div class="field">
+      <svg class="pipes" id="pipes" preserveAspectRatio="none"></svg>
+      <div class="grid" id="grid"></div>
+    </div>
+  </section>
+
+  <section class="screen end" id="end">
+    <div class="brand">Зміна закінчена</div>
+    <h2 id="endTitle"></h2>
+    <div class="stats" id="stats"></div>
+    <p class="verdict" id="verdict"></p>
+    <button class="go" id="againBtn">Ще зміну</button>
+    <button class="ghost" id="crewBtn">Інший слюсар</button>
+  </section>
+
+</div>
+<script>
+// Слюсарі: імена і фрази міняй тут
+const CREW = [
+  { id:'petrovych', face:'👴', name:'Петрович', perk:'+1 життя', bio:'30 років стажу. Витік чує ще з під\'їзду.', lives:4 },
+  { id:'sanya', face:'🧢', name:'Саня', perk:'руки швидші', bio:'Вентиль крутить за пів секунди. Іноді не той.', speed:1.25 },
+  { id:'mykhalych', face:'🧔', name:'Михалич', perk:'комбо x2', bio:'Як пішло, то пішло. Зупинити неможливо.', comboMul:2 },
+  { id:'novenkyi', face:'🧑‍🔧', name:'Новенький', perk:'витоки повільніші', bio:'Перший тиждень. Всі йому допомагають.', slow:1.3 },
+];
+const SHOUTS_FIX = ['Затягнув!','Є контакт','Як новий','Герметично','Мило не пузириться'];
+const SHOUTS_MISS = ['Пахне газом!','Хтось викликав 104','Прорвало'];
+const SHOUTS_MOVED = ['Нема вдома!','Перенесли на четвер','Абонент недоступний'];
+
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { try { tg.ready(); tg.expand(); } catch(e){} }
+const haptic = (t) => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred(t); } catch(e){} };
+
+const $ = (id) => document.getElementById(id);
+const show = (id) => document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+const rnd = (a) => a[Math.floor(Math.random()*a.length)];
+const store = {
+  get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem(k,v); } catch(e){} }
+};
+
+let mate = CREW.find(c => c.id === store.get('obhid_mate')) || CREW[0];
+
+function renderCrew(){
+  $('crew').innerHTML = CREW.map(c => `
+    <button class="mate ${c.id===mate.id?'sel':''}" data-id="${c.id}">
+      <span class="face">${c.face}</span><b>${c.name}</b><i>${c.perk}</i><small>${c.bio}</small>
+    </button>`).join('');
+  $('crew').querySelectorAll('.mate').forEach(b => b.onclick = () => {
+    mate = CREW.find(c => c.id === b.dataset.id); store.set('obhid_mate', mate.id); renderCrew(); haptic('light');
+  });
+}
+
+const COLS = 3, ROWS = 4, N = COLS*ROWS, SHIFT = 60;
+let nodes, st, loop;
+
+function drawPipes(){
+  const svg = $('pipes'), r = svg.getBoundingClientRect();
+  const w = r.width, h = r.height, cx = i => (i+.5)*w/COLS, cy = j => (j+.5)*h/ROWS;
+  let p = '';
+  for (let j=0;j<ROWS;j++) p += `M${cx(0)} ${cy(j)}H${cx(COLS-1)}`;
+  p += `M${cx(1)} ${cy(0)}V${cy(ROWS-1)}M${cx(0)} ${cy(0)}V${cy(1)}M${cx(2)} ${cy(2)}V${cy(3)}`;
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  svg.innerHTML = `<path d="${p}" stroke="#b98d12" stroke-width="14" fill="none" stroke-linecap="round"/>
+                   <path d="${p}" stroke="#f2c230" stroke-width="8" fill="none" stroke-linecap="round"/>`;
+}
+
+function buildGrid(){
+  $('grid').innerHTML = '';
+  nodes = [];
+  for (let i=0;i<N;i++){
+    const el = document.createElement('div');
+    el.className = 'node';
+    el.innerHTML = `<div class="valve"></div>`;
+    el.addEventListener('pointerdown', () => tap(i));
+    $('grid').appendChild(el);
+    nodes.push({ el, kind:null, t0:0, life:0 });
+  }
+}
+
+function setNode(i, kind, life){
+  const n = nodes[i];
+  n.kind = kind; n.t0 = performance.now(); n.life = life;
+  n.el.className = 'node' + (kind ? ' ' + kind : '');
+  const v = n.el.querySelector('.valve');
+  n.el.querySelectorAll('.ring,.cloud').forEach(e => e.remove());
+  v.textContent = kind === 'to' ? '📋' : kind === 'moved' ? '🚪' : '';
+  if (kind === 'leak'){
+    n.el.insertAdjacentHTML('beforeend',
+      `<svg class="ring" viewBox="0 0 80 80"><circle cx="40" cy="40" r="36" stroke="#2a323d"/><circle class="arc" cx="40" cy="40" r="36" stroke="#7fe0ff" stroke-dasharray="226" stroke-dashoffset="0"/></svg><span class="cloud">💨</span>`);
+  }
+}
+
+function pop(i, text, color){
+  const el = document.createElement('div');
+  el.className = 'pop'; el.textContent = text; el.style.color = color;
+  nodes[i].el.appendChild(el); setTimeout(() => el.remove(), 700);
+}
+function wrench(i){
+  const el = document.createElement('div');
+  el.className = 'wrench'; el.textContent = '🔧';
+  nodes[i].el.appendChild(el); setTimeout(() => el.remove(), 350);
+}
+function shout(t){ $('shout').textContent = t; }
+
+function hud(){
+  $('score').textContent = st.score;
+  $('lives').textContent = '❤️'.repeat(Math.max(st.lives,0)) + '🖤'.repeat(Math.max(st.maxLives - st.lives,0));
+  $('combo').textContent = 'комбо x' + st.combo;
+}
+
+function tap(i){
+  if (!st || st.over) return;
+  const n = nodes[i];
+  if (n.kind === 'leak'){
+    const left = 1 - (performance.now() - n.t0) / n.life;
+    const pts = Math.round((10 + left*20) * st.combo * (mate.comboMul && st.combo > 1 ? mate.comboMul : 1));
+    st.score += pts; st.fixed++; st.streak++;
+    st.combo = 1 + Math.floor(st.streak / 4);
+    wrench(i); pop(i, '+' + pts, '#5fd38d'); shout(rnd(SHOUTS_FIX)); haptic('medium');
+    setNode(i, null);
+  } else if (n.kind === 'to'){
+    st.score += 50; st.to++;
+    pop(i, '+50 ТО', '#ffd86b'); shout('Заявку закрито'); haptic('light');
+    setNode(i, null);
+  } else if (n.kind === 'moved'){
+    st.score = Math.max(0, st.score - 30); st.moved++; st.streak = 0; st.combo = 1;
+    pop(i, '−30', '#ff5a4e'); shout(rnd(SHOUTS_MOVED)); haptic('heavy');
+    setNode(i, null);
+  } else return;
+  hud();
+}
+
+function spawn(){
+  const free = nodes.map((n,i) => n.kind ? -1 : i).filter(i => i >= 0);
+  if (!free.length) return;
+  const i = rnd(free), r = Math.random(), slow = mate.slow || 1, speed = mate.speed || 1;
+  const leakLife = Math.max(1100, (2600 - st.elapsed*22) * slow * speed);
+  if (r < 0.12) setNode(i, 'to', 1800);
+  else if (r < 0.26) setNode(i, 'moved', 1900);
+  else setNode(i, 'leak', leakLife);
+}
+
+function frame(now){
+  if (st.over) return;
+  const dt = (now - st.last) / 1000; st.last = now;
+  st.elapsed += dt;
+  st.spawnIn -= dt;
+  if (st.spawnIn <= 0){
+    spawn();
+    if (st.elapsed > 20 && Math.random() < 0.35) spawn();
+    st.spawnIn = Math.max(0.38, 1.05 - st.elapsed * 0.012);
+  }
+  nodes.forEach((n,i) => {
+    if (!n.kind) return;
+    const k = (now - n.t0) / n.life;
+    if (n.kind === 'leak'){
+      const arc = n.el.querySelector('.arc');
+      if (arc){ arc.style.strokeDashoffset = 226 * Math.min(k,1); arc.style.stroke = k > .7 ? '#ff5a4e' : '#7fe0ff'; }
+      if (k >= 1){
+        st.lives--; st.missed++; st.streak = 0; st.combo = 1;
+        pop(i, 'витік!', '#ff5a4e'); shout(rnd(SHOUTS_MISS)); haptic('heavy');
+        setNode(i, null); hud();
+      }
+    } else if (k >= 1) setNode(i, null);
+  });
+  $('timebar').style.width = Math.max(0, 100 - st.elapsed / SHIFT * 100) + '%';
+  if (st.lives <= 0 || st.elapsed >= SHIFT) return finish();
+  loop = requestAnimationFrame(frame);
+}
+
+function start(){
+  show('game');
+  $('whoName').textContent = mate.face + ' ' + mate.name;
+  buildGrid(); drawPipes();
+  const maxLives = mate.lives || 3;
+  st = { score:0, lives:maxLives, maxLives, combo:1, streak:0, fixed:0, missed:0, to:0, moved:0,
+         elapsed:0, spawnIn:.6, last:performance.now(), over:false };
+  shout('Зміна пішла'); hud();
+  cancelAnimationFrame(loop); loop = requestAnimationFrame(frame);
+}
+
+function finish(){
+  st.over = true; cancelAnimationFrame(loop);
+  const best = Math.max(st.score, Number(store.get('obhid_best') || 0));
+  store.set('obhid_best', best);
+  const survived = st.lives > 0;
+  $('endTitle').textContent = survived ? 'Ділянка ціла' : 'Аварійна бригада вже їде';
+  $('stats').innerHTML = `
+    <div><span>Слюсар</span><b>${mate.name}</b></div>
+    <div><span>Усунено витоків</span><b>${st.fixed}</b></div>
+    <div><span>Закрито заявок ТО</span><b>${st.to}</b></div>
+    <div><span>Ломився на перенос</span><b>${st.moved}</b></div>
+    <div><span>Пропущено витоків</span><b>${st.missed}</b></div>
+    <div><span>Бали</span><b>${st.score}</b></div>
+    <div><span>Рекорд</span><b>${best}</b></div>`;
+  $('verdict').textContent =
+    st.score >= 1500 ? 'Премію 7% виписувати без питань.' :
+    st.score >= 800 ? 'Нормальна зміна. Головний інженер задоволений.' :
+    st.score >= 300 ? 'Ну, бувало й гірше. Завтра на ту саму ділянку.' :
+    'Ключ 27 на 32 тримають іншим кінцем.';
+  show('end'); haptic('medium');
+}
+
+$('goBtn').onclick = start;
+$('againBtn').onclick = start;
+$('crewBtn').onclick = () => { renderCrew(); show('start'); };
+window.addEventListener('resize', () => { if ($('game').classList.contains('on')) drawPipes(); });
+renderCrew();
+</script>
+</body>
+</html>
