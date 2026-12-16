@@ -81,7 +81,12 @@ function render(day: string, p: Parsed): string {
   const [y, m, d] = day.split("-");
   const out: string[] = [`📋 <b>Загальний звіт за ${d}.${m}.${y}</b>`];
 
-  const z = p.zayavky ?? [];
+  const norm = (a: string) => a.toLowerCase().replace(/[^a-zа-яіїєґ0-9]/g, "");
+  const otherAddr = new Set((p.other ?? []).filter((o) => /стояк/i.test(o.type)).map((o) => norm(o.address ?? "")));
+  const abbr = (t: string) => t.replace(/(^|[^а-яіїєґa-z])(пг|ок|то|гк|цок)(?=[^а-яіїєґa-z]|$)/gi, (_m, a, b) => a + b.toUpperCase());
+  const z = (p.zayavky ?? [])
+    .filter((a) => !(otherAddr.has(norm(a.address)) && /^\s*пуск стояка\s*$/i.test(a.work)))
+    .map((a) => ({ ...a, work: abbr(a.work) }));
   if (z.length) {
     out.push("", `🛠 <b>Заявки: ${z.length}</b>`);
     const byWho = new Map<string, typeof z>();
