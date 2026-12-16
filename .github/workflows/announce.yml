@@ -22,7 +22,7 @@ jobs:
               try:
                   with urllib.request.urlopen(req, timeout=30) as r: return json.loads(r.read())
               except urllib.error.HTTPError as e: return json.loads(e.read())
-          kb = {"inline_keyboard": [[{"text": a["button"], "url": a["url"]}], [{"text": "👀 Я переглянув", "callback_data": "seen"}]]}
+          kb = {"inline_keyboard": [[{"text": a["button"], "url": a["url"]}]]}
           chat = int(os.environ["CHAT_ID"])
           pinned = (call("getChat", {"chat_id": chat}).get("result") or {}).get("pinned_message") or {}
           if pinned.get("text", "").startswith("👋") and pinned.get("from", {}).get("is_bot"):
