@@ -26,13 +26,13 @@ jobs:
           version: latest
 
       - name: Deploy function
-        run: supabase functions deploy report-bot --project-ref "$PROJECT_REF" --no-verify-jwt
+        run: supabase functions deploy report-bot --project-ref "$PROJECT_REF" --no-verify-jwt --yes
 
       - name: Set secrets
         run: |
           args="BOT_TOKEN=$BOT_TOKEN GEMINI_API_KEY=$GEMINI_API_KEY WEBHOOK_SECRET=$WEBHOOK_SECRET"
           if [ -n "$CHAT_ID" ]; then args="$args CHAT_ID=$CHAT_ID"; fi
-          supabase secrets set $args --project-ref "$PROJECT_REF"
+          supabase secrets set $args --project-ref "$PROJECT_REF" --yes
 
       - name: Set Telegram webhook
         run: |
