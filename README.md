@@ -53,4 +53,4 @@ npx supabase secrets set CHAT_ID=-100...
 - `SUMMARY_TIME` час першого підсумку, за замовчуванням `16:40`
 - `QUIET_MINUTES` скільки чекати тиші після нового звіту, за замовчуванням `10`
 - `MAX_UPDATES` максимум оновлень за день, за замовчуванням `15`
-- `GEMINI_MODEL` за замовчуванням `gemini-2.5-flash`
+- `GEMINI_MODEL` за замовчуванням `gemini-3.5-flash-lite`

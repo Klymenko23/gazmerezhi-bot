@@ -3,7 +3,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const BOT_TOKEN = Deno.env.get("BOT_TOKEN")!;
 const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET")!;
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY")!;
-const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash";
+const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
 const CHAT_ID = Number(Deno.env.get("CHAT_ID") ?? 0);
 const THREAD_ID = Number(Deno.env.get("THREAD_ID") ?? 0) || undefined;
 const SUMMARY_TIME = Deno.env.get("SUMMARY_TIME") ?? "16:40";
