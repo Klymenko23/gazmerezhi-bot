@@ -313,11 +313,59 @@ async function refresh(day: string, edit = false): Promise<boolean> {
   return true;
 }
 
+const REMIND_TIME = Deno.env.get("REMIND_TIME") ?? "16:20";
+
+function weekday(d = new Date()) {
+  return new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short" }).format(d);
+}
+
+// нагадування о 16:20 по будніх: хто вже здав, а кого ще чекаємо
+async function remind(day: string) {
+  const since = new Date(Date.now() - 14 * 86400_000).toISOString().slice(0, 10);
+  const { data: stats } = await db.from("day_stats").select("parsed").eq("chat_id", CHAT_ID).gte("day", since).lt("day", day);
+  const expected = new Set<string>();
+  for (const r of (stats ?? []) as { parsed: Parsed }[]) {
+    for (const c of r.parsed.counts ?? []) people(c.who).forEach((n) => expected.add(n));
+    for (const z of r.parsed.zayavky ?? []) people(z.who).forEach((n) => expected.add(n));
+    for (const t of r.parsed.to ?? []) people(t.who).forEach((n) => expected.add(n));
+  }
+  const { data: today } = await db.from("reports").select("author,text").eq("chat_id", CHAT_ID).eq("day", day);
+  const { data: withIds } = await db.from("reports").select("user_id,author,text").eq("chat_id", CHAT_ID)
+    .not("user_id", "is", null).gte("day", since).order("sent_at", { ascending: false }).limit(500);
+  const low = (x: string) => x.toLowerCase();
+  const done: string[] = [], wait: string[] = [];
+  for (const n of [...expected].sort((a, b) => a.localeCompare(b, "uk"))) {
+    const hit = (today ?? []).some((r) => low(r.text + " " + r.author).includes(low(n)));
+    (hit ? done : wait).push(n);
+  }
+  const tag = (n: string) => {
+    const r = (withIds ?? []).find((x) => low(x.text.split("\n").slice(0, 3).join(" ") + " " + x.author).includes(low(n)));
+    return r ? `<a href="tg://user?id=${r.user_id}">${esc(n)}</a>` : esc(n);
+  };
+  const lines = ["⏰ <b>16:20, до загального звіту 20 хвилин.</b>"];
+  if (done.length) lines.push(`✅ Вже здали: ${done.map(esc).join(", ")}`);
+  if (wait.length) lines.push(`❌ Ще чекаю: ${wait.map(tag).join(", ")}`);
+  if (!done.length && !wait.length) lines.push("Скидайте, що зробили за день");
+  lines.push(wait.length ? "Не тягніть, хлопці 📋" : "Всі на місці, красунчики 💪");
+  const sent = await tg("sendMessage", {
+    chat_id: CHAT_ID, message_thread_id: THREAD_ID, text: lines.join("\n"), parse_mode: "HTML",
+  });
+  return sent.ok;
+}
+
 async function tick() {
   const { day, time } = kyiv();
   const row = await getRow(day);
+  const workday = !["Sat", "Sun"].includes(weekday());
 
-  if (!row) {
+  if (!row && workday && time >= REMIND_TIME && time < SUMMARY_TIME) {
+    // рядок без message_id означає: нагадування вже було, підсумку ще нема
+    await db.from("summaries").insert({ chat_id: CHAT_ID, day, message_id: null, dirty: false, updates: 0 });
+    await remind(day);
+    return;
+  }
+
+  if (!row || !row.message_id) {
     if (time >= SUMMARY_TIME) await refresh(day);
     return;
   }
@@ -675,6 +723,11 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
     }));
     const { error } = await db.from("reports").upsert(rows, { ignoreDuplicates: true });
     return json({ ok: !error, error: error?.message, count: rows.length });
+  }
+
+  if (url.searchParams.has("remind_test")) {
+    if (!admin) return new Response("forbidden", { status: 401 });
+    return json({ ok: await remind(kyiv().day) });
   }
 
   if (url.searchParams.has("import_dvk")) {
