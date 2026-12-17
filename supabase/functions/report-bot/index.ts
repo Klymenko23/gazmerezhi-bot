@@ -342,7 +342,7 @@ async function remind(day: string) {
     const r = (withIds ?? []).find((x) => low(x.text.split("\n").slice(0, 3).join(" ") + " " + x.author).includes(low(n)));
     return r ? `<a href="tg://user?id=${r.user_id}">${esc(n)}</a>` : esc(n);
   };
-  const lines = ["⏰ <b>О 16:30 Петрович формує звіт для Маргошки на планерку.</b>"];
+  const lines = [`⏰ <b>О ${times().summary} Петрович формує звіт для Маргошки на планерку.</b>`];
   if (done.length) lines.push(`✅ Вже здали: ${done.map(esc).join(", ")}`);
   if (wait.length) lines.push(`❌ Ще чекаю: ${wait.map(tag).join(", ")}`);
   if (!done.length && !wait.length) lines.push("Скидайте, що зробили за день");
@@ -353,20 +353,31 @@ async function remind(day: string) {
   return sent.ok;
 }
 
+// у п'ятницю працюємо до 16:00, тому все на годину раніше
+function shiftHour(t: string, h: number) {
+  const [hh, mm] = t.split(":").map(Number);
+  return `${String(hh + h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+function times() {
+  const fri = weekday() === "Fri";
+  return { remind: fri ? shiftHour(REMIND_TIME, -1) : REMIND_TIME, summary: fri ? shiftHour(SUMMARY_TIME, -1) : SUMMARY_TIME };
+}
+
 async function tick() {
   const { day, time } = kyiv();
   const row = await getRow(day);
   const workday = !["Sat", "Sun"].includes(weekday());
+  const T = times();
 
-  if (!row && workday && time >= REMIND_TIME && time < SUMMARY_TIME) {
+  if (!row && workday && time >= T.remind && time < T.summary) {
     // рядок без message_id означає: нагадування вже було, підсумку ще нема
-    await db.from("summaries").insert({ chat_id: CHAT_ID, day, message_id: null, dirty: false, updates: 0 });
-    await remind(day);
+    const { error } = await db.from("summaries").insert({ chat_id: CHAT_ID, day, message_id: null, dirty: false, updates: 0 });
+    if (!error) await remind(day);
     return;
   }
 
   if (!row || !row.message_id) {
-    if (time >= SUMMARY_TIME) await refresh(day);
+    if (time >= T.summary) await refresh(day);
     return;
   }
   if (!row.dirty || !row.last_report_at) return;
