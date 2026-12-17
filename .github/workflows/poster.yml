@@ -1,0 +1,22 @@
+name: Poster
+
+on:
+  workflow_dispatch:
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      CHAT_ID: ${{ secrets.CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Send poster
+        run: |
+          CAPTION=$(python3 -c "import json;print(json.load(open('data/poster.json'))['caption'])")
+          MARKUP=$(python3 -c "import json;a=json.load(open('data/poster.json'));print(json.dumps({'inline_keyboard':[[{'text':a['button'],'url':a['url']}]]}))")
+          curl -sS "https://api.telegram.org/bot$BOT_TOKEN/sendPhoto" \
+            --form-string "chat_id=$CHAT_ID" \
+            --form-string "caption=$CAPTION" \
+            --form-string "reply_markup=$MARKUP" \
+            -F "photo=@data/poster.jpg" | python3 -c "import sys,json;r=json.load(sys.stdin);print('send:',r.get('ok'),r.get('description'))"
