@@ -1,8 +1,0 @@
-name: rt
-on: workflow_dispatch
-jobs:
-  rt:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: cd rt && npm init -y >/dev/null && npm i @supabase/supabase-js@2 >/dev/null 2>&1 && node test.mjs
