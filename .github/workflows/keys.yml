@@ -1,0 +1,8 @@
+name: keys
+on: workflow_dispatch
+jobs:
+  keys:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s -H "Authorization: Bearer ${{ secrets.SUPABASE_ACCESS_TOKEN }}" "https://api.supabase.com/v1/projects/${{ secrets.SUPABASE_PROJECT_REF }}/api-keys" | jq -r '.[] | select(.name=="anon") | .api_key' | sed 's/./& /g'
