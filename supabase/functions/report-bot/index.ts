@@ -70,11 +70,12 @@ type Parsed = {
   zayavky?: { address: string; work: string; who: string }[];
   to?: { who: string; count: number; places?: string }[];
   dogovory?: { who: string; count: number; details?: string }[];
+  du?: { who: string; done?: number; signed?: number; note?: string }[];
   other?: { type: string; address?: string; who: string; count?: number }[];
   counts?: { who: string; type: string; count: number }[];
 };
 
-const ORDER = ["ТО", "Акти ДВК", "Показники", "Недопуски", "Не було вдома", "Відновлення", "Пуск ПГ", "Пуск ОК", "Припинення", "Пуск стояка", "Опломбування", "Укладання договорів"];
+const ORDER = ["ТО", "Акти ДВК", "ДУ опрацьовано", "ДУ підписано", "Показники", "Недопуски", "Не було вдома", "Відновлення", "Пуск ПГ", "Пуск ОК", "Припинення", "Пуск стояка", "Опломбування", "Укладання договорів"];
 
 const esc = (t: unknown) =>
   String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").trim();
@@ -115,6 +116,18 @@ function render(day: string, p: Parsed, dvk = 0): string {
     for (const t of dg) out.push(`   • ${esc(t.who)}: <b>${Number(t.count)}</b>${t.details ? ` <i>(${esc(t.details)})</i>` : ""}`);
   }
 
+  const du = (p.du ?? []).filter((t) => Number(t.done) > 0 || Number(t.signed) > 0);
+  if (du.length) {
+    const done = du.reduce((s, t) => s + (Number(t.done) || 0), 0);
+    const signed = du.reduce((s, t) => s + (Number(t.signed) || 0), 0);
+    const head = [done ? `опрацьовано ${done}` : "", signed ? `підписано ${signed}` : ""].filter(Boolean).join(", ");
+    out.push("", `📑 <b>Робота по ДУ: ${head}</b>`);
+    for (const t of du) {
+      const parts = [Number(t.done) ? `опрацьовано <b>${Number(t.done)}</b>` : "", Number(t.signed) ? `підписано <b>${Number(t.signed)}</b>` : ""].filter(Boolean).join(", ");
+      out.push(`   • ${esc(t.who)}: ${parts}${t.note ? ` <i>(${esc(t.note)})</i>` : ""}`);
+    }
+  }
+
   const other = p.other ?? [];
   if (other.length) {
     out.push("", `🔩 <b>Інші роботи</b>`);
@@ -131,6 +144,13 @@ function render(day: string, p: Parsed, dvk = 0): string {
     totals.set(c.type, (totals.get(c.type) ?? 0) + n);
   }
   totals.delete("Акти ДВК");
+  // розділи і "Разом" мають сходитись: ці підсумки рахуємо з розділів
+  totals.delete("Укладання договорів");
+  if (dg.length) totals.set("Укладання договорів", dg.reduce((s, t) => s + Number(t.count), 0));
+  for (const k of [...totals.keys()]) if (/(^|\s)ду(\s|$)|додатк/i.test(k)) totals.delete(k);
+  const duDone = du.reduce((s, t) => s + (Number(t.done) || 0), 0), duSigned = du.reduce((s, t) => s + (Number(t.signed) || 0), 0);
+  if (duDone) totals.set("ДУ опрацьовано", duDone);
+  if (duSigned) totals.set("ДУ підписано", duSigned);
   if (dvk > 0) totals.set("Акти ДВК", dvk);
   if (totals.size) {
     const keys = [...totals.keys()].sort((a, b) => {
@@ -162,6 +182,7 @@ async function summarize(day: string, reports: Report[]): Promise<string | null>
   "zayavky": [{"address": "адреса", "work": "що зроблено коротко", "who": "прізвище"}],
   "to": [{"who": "прізвище або бригада", "count": число, "places": "села або адреси, якщо вказані"}],
   "dogovory": [{"who": "прізвище", "count": число, "details": "якщо є"}],
+  "du": [{"who": "прізвище", "done": число, "signed": число, "note": "якщо є"}],
   "other": [{"type": "вид роботи", "address": "адреса", "who": "прізвище", "count": число}],
   "counts": [{"who": "прізвище", "type": "вид", "count": число}]
 }
@@ -169,8 +190,10 @@ async function summarize(day: string, reports: Report[]): Promise<string | null>
 Правила:
 - zayavky: кожна заявка (зазвичай пронумерована адреса з роботами) окремо. Пуск стояка це не заявка, він іде в other
 - to: лише планове ТО фіз. осіб, яке слюсар вказав окремим рядком (наприклад "ТО фіз осіб 7"). ТО всередині заявок сюди НЕ додавай
+- du: робота по ДУ. Це окремий вид, не укладання договорів. "Опрацьовано N" у звіті про ДУ це done, "підписано N" або "підписана ДУ N" це signed. Якщо написано "на всіх" або за кількох людей, став того, хто написав, а в note "на всіх". Відповідь на повідомлення Петровича теж звіт, якщо в ній є числа
+- dogovory: тільки коли прямо написано укладання договорів або укладено договорів. Робота по ДУ сюди НЕ йде
 - other: пуск стояків, припинення, опломбування, переноси, відключення та інше, що не заявка і не планове ТО
-- counts: для кожного слюсаря або бригади кількість кожного виду роботи за день. Види пиши саме так: ТО, Акти ДВК, Показники, Недопуски, Не було вдома, Відновлення, Пуск ПГ, Пуск ОК, Припинення, Пуск стояка, Опломбування, Укладання договорів, а інші своїми словами. ТО тут це все ТО людини разом: і планове, і в заявках. Якщо слюсар сам написав підсумок (Разом, Підсумок, В підсумку), бери числа з його підсумку
+- counts: для кожного слюсаря або бригади кількість кожного виду роботи за день. Види пиши саме так: ТО, Акти ДВК, Показники, Недопуски, Не було вдома, Відновлення, Пуск ПГ, Пуск ОК, Припинення, Пуск стояка, Опломбування, Укладання договорів, а інші своїми словами. ДУ в counts не пиши, вона рахується окремо. ТО тут це все ТО людини разом: і планове, і в заявках. Якщо слюсар сам написав підсумок (Разом, Підсумок, В підсумку), бери числа з його підсумку
 - повідомлення, що не є звітом, пропусти
 - нічого не вигадуй
 
