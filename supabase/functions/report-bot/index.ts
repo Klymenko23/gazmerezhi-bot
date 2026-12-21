@@ -723,6 +723,7 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
 
   // покликати колег у групу пограти онлайн
   if (url.searchParams.has("invite")) {
+    return json({ error: "off" }, 410);
     const user = await telegramUser(req.headers.get("x-init-data"));
     if (!user) return json({ error: "Відкрий застосунок через Петровича в Telegram" }, 401);
     const game = String(url.searchParams.get("game") ?? "");
