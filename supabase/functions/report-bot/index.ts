@@ -782,14 +782,16 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
     if (!user) return json({ error: "Відкрий застосунок через Петровича в Telegram" }, 401);
     if (await isHidden(user.id)) return json({ top: [] });
     const game = String(url.searchParams.get("game") ?? "").slice(0, 20);
-    if (!["dudenko", "jump", "fly", "obhid", "birds", "margo", "hole", "snake", "tanks", "artillery"].includes(game)) return json({ error: "game" }, 400);
+    if (!["dudenko", "jump", "fly", "obhid", "birds", "margo", "hole", "snake", "tanks", "artillery", "artillery2"].includes(game)) return json({ error: "game" }, 400);
     const name = [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || "Без імені";
     if (url.searchParams.has("score")) {
-      const score = Math.max(0, Math.min(1_000_000, Math.floor(Number((await req.json()).score) || 0)));
+      // у дуелях рахуємо суму очок за перемоги, а не найкращий бій
+      const sum = game === "artillery2";
+      const score = Math.max(0, Math.min(sum ? 3 : 1_000_000, Math.floor(Number((await req.json()).score) || 0)));
       const { data: prev } = await db.from("game_scores").select("best,plays").eq("game", game).eq("user_id", user.id).maybeSingle();
       await db.from("game_scores").upsert({
         game, user_id: user.id, name,
-        best: Math.max(score, prev?.best ?? 0),
+        best: sum ? (prev?.best ?? 0) + score : Math.max(score, prev?.best ?? 0),
         plays: (prev?.plays ?? 0) + 1,
         updated_at: new Date().toISOString(),
       });
