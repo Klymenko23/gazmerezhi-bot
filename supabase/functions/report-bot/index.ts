@@ -702,6 +702,8 @@ async function buildStats() {
   };
 }
 
+const inviteAt = new Map<number, number>();
+
 async function handleData(req: Request, url: URL): Promise<Response | null> {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
 
@@ -717,6 +719,29 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
     } catch (e) {
       return json({ error: String(e) }, 500);
     }
+  }
+
+  // покликати колег у групу пограти онлайн
+  if (url.searchParams.has("invite")) {
+    const user = await telegramUser(req.headers.get("x-init-data"));
+    if (!user) return json({ error: "Відкрий застосунок через Петровича в Telegram" }, 401);
+    const game = String(url.searchParams.get("game") ?? "");
+    const GAMES: Record<string, string> = {
+      artillery: "💥 {n} кличе на дуель у «Кишенькову артилерію»! Хто сміливий? Кут, сила, вітер і 8 пострілів 👇",
+      tanks: "🪖 {n} заїхав у «Танчики ВБГО» і шукає, кого підбити. Заходьте всі разом 👇",
+      snake: "🔧 {n} прокладає «Газову трубу» і чекає суперників. Хто обгорне його кільцем? 👇",
+    };
+    if (!GAMES[game]) return json({ error: "game" }, 400);
+    const last = inviteAt.get(user.id) ?? 0;
+    if (Date.now() - last < 120_000) return json({ error: "wait", left: Math.ceil((120_000 - (Date.now() - last)) / 1000) }, 429);
+    inviteAt.set(user.id, Date.now());
+    const name = [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || "Хтось";
+    const r = await tg("sendMessage", {
+      chat_id: CHAT_ID,
+      text: GAMES[game].replace("{n}", name),
+      reply_markup: { inline_keyboard: [[{ text: "🎮 Приєднатись", url: `https://t.me/gazmerezhiche_bot?startapp=${game}` }]] },
+    });
+    return json({ ok: !!(r && r.ok) });
   }
 
   // рейтинги в іграх
