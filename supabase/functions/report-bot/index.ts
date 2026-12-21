@@ -513,6 +513,26 @@ async function onUpdate(update: any) {
 
   if (msg.chat.id !== CHAT_ID || msg.from?.is_bot) return;
 
+  // /hide у відповідь на повідомлення людини: ховає від неї ігри, /show повертає
+  if (text?.startsWith("/hide") || text?.startsWith("/show")) {
+    await tg("deleteMessage", { chat_id: CHAT_ID, message_id: msg.message_id });
+    if (!msg.from || !(await isGroupAdmin(msg.from.id))) return;
+    const target = msg.reply_to_message?.from;
+    if (!target || target.is_bot) {
+      await tg("sendMessage", { chat_id: msg.from.id, text: "Відповідай командою /hide або /show на повідомлення тієї людини в групі." });
+      return;
+    }
+    const name = [target.first_name, target.last_name].filter(Boolean).join(" ");
+    if (text.startsWith("/hide")) {
+      await db.from("game_scores").upsert({ game: "__hidden", user_id: target.id, name, best: 0, plays: 0, updated_at: new Date().toISOString() });
+      await tg("sendMessage", { chat_id: msg.from.id, text: `🙈 Готово. ${name} у застосунку Петровича більше не бачить ігор.` });
+    } else {
+      await db.from("game_scores").delete().eq("game", "__hidden").eq("user_id", target.id);
+      await tg("sendMessage", { chat_id: msg.from.id, text: `👀 ${name} знову бачить ігри.` });
+    }
+    return;
+  }
+
   if (text?.startsWith("/pidsumok")) {
     await tg("deleteMessage", { chat_id: CHAT_ID, message_id: msg.message_id });
     if (!msg.from || !(await isGroupAdmin(msg.from.id))) return;
@@ -704,6 +724,11 @@ async function buildStats() {
 
 const inviteAt = new Map<number, number>();
 
+async function isHidden(id: number) {
+  const { data } = await db.from("game_scores").select("user_id").eq("game", "__hidden").eq("user_id", id).maybeSingle();
+  return !!data;
+}
+
 async function handleData(req: Request, url: URL): Promise<Response | null> {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
 
@@ -719,6 +744,12 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
     } catch (e) {
       return json({ error: String(e) }, 500);
     }
+  }
+
+  if (url.searchParams.has("me")) {
+    const user = await telegramUser(req.headers.get("x-init-data"));
+    if (!user) return json({ hidden: false });
+    return json({ hidden: await isHidden(user.id) });
   }
 
   // покликати колег у групу пограти онлайн
@@ -749,6 +780,7 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
   if (url.searchParams.has("score") || url.searchParams.has("top")) {
     const user = await telegramUser(req.headers.get("x-init-data"));
     if (!user) return json({ error: "Відкрий застосунок через Петровича в Telegram" }, 401);
+    if (await isHidden(user.id)) return json({ top: [] });
     const game = String(url.searchParams.get("game") ?? "").slice(0, 20);
     if (!["dudenko", "jump", "fly", "obhid", "birds", "margo", "hole", "snake", "tanks", "artillery"].includes(game)) return json({ error: "game" }, 400);
     const name = [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || "Без імені";
