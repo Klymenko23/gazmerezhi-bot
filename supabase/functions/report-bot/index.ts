@@ -724,7 +724,7 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
     const user = await telegramUser(req.headers.get("x-init-data"));
     if (!user) return json({ error: "Відкрий застосунок через Петровича в Telegram" }, 401);
     const game = String(url.searchParams.get("game") ?? "").slice(0, 20);
-    if (!["dudenko", "jump", "fly", "obhid", "birds", "margo", "hole", "snake", "tanks"].includes(game)) return json({ error: "game" }, 400);
+    if (!["dudenko", "jump", "fly", "obhid", "birds", "margo", "hole", "snake", "tanks", "artillery"].includes(game)) return json({ error: "game" }, 400);
     const name = [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || "Без імені";
     if (url.searchParams.has("score")) {
       const score = Math.max(0, Math.min(1_000_000, Math.floor(Number((await req.json()).score) || 0)));
