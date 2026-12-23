@@ -68,7 +68,7 @@ async function getRow(day: string): Promise<SummaryRow | null> {
 
 type Parsed = {
   authors?: { report: number; who: string }[];
-  zayavky?: { report?: number; address: string; work: string; who: string }[];
+  zayavky?: { report?: number; address: string; work: string; who: string; noTO?: boolean }[];
   to?: { report?: number; who: string; count: number; places?: string }[];
   dogovory?: { who: string; count: number; details?: string }[];
   du?: { who: string; done?: number; signed?: number; note?: string }[];
@@ -110,7 +110,7 @@ function render(day: string, p: Parsed, dvk = 0): string {
     r.plan += Number(t.count); if (t.places) r.places = t.places; toRows.set(k, r);
   }
   for (const z of p.zayavky ?? []) {
-    if (!hasTO(z.work)) continue;
+    if (!doneTO(z)) continue;
     const k = toKey(z.who), r = toRows.get(k) ?? { who: z.who, plan: 0, inZ: 0 };
     r.inZ += 1; toRows.set(k, r);
   }
@@ -162,7 +162,7 @@ function render(day: string, p: Parsed, dvk = 0): string {
   // ТО рахуємо самі: планове ТО з розділу плюс кожна заявка, де зроблено ТО
   {
     const planned = (p.to ?? []).reduce((s, t) => s + (Number(t.count) || 0), 0);
-    const inZ = (p.zayavky ?? []).filter((z) => hasTO(z.work)).length;
+    const inZ = (p.zayavky ?? []).filter(doneTO).length;
     if (planned + inZ > 0) totals.set("ТО", planned + inZ); else totals.delete("ТО");
   }
   // розділи і "Разом" мають сходитись: ці підсумки рахуємо з розділів
@@ -198,6 +198,17 @@ function plannedTO(text: string): number | null {
   return found.size === 1 ? [...found][0] : null;
 }
 
+// власний підсумок слюсаря: рядок "ТО - 4" без уточнення
+function declaredTO(text: string): number | null {
+  const found = new Set<number>();
+  for (const raw of String(text ?? "").split("\n")) {
+    const l = raw.toLowerCase().replace(/o/g, "о").replace(/t/g, "т").trim();
+    const m = l.match(/^[^а-яіїєґ\d]*(?:підсумок[\s:]+)?то[\s:.\-–—=]*(\d{1,3})\s*(?:шт[а-яіїєґ]*)?[\s.]*$/);
+    if (m) found.add(Number(m[1]));
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
 // числа ТО не довіряємо моделі: де в тексті є явний рядок, беремо число з нього
 function fixTO(p: Parsed, reports: Report[]) {
   p.to = (p.to ?? []).filter((t) => Number(t.count) > 0);
@@ -206,16 +217,26 @@ function fixTO(p: Parsed, reports: Report[]) {
     const mine = p.to!.filter((t) => Number(t.report) === n);
     const z = (p.zayavky ?? []).filter((x) => Number(x.report) === n);
     const plan = plannedTO(r.text);
+    // заявок з ТО не може бути більше, ніж слюсар сам написав у підсумку
+    const total = declaredTO(r.text), withTO = z.filter((x) => hasTO(x.work));
+    if (total !== null && withTO.length && withTO.length !== total) {
+      const limit = plan === null || total < plan ? total : total - plan;
+      const extra = withTO.length - limit;
+      if (extra > 0) {
+        withTO.sort((a, b) => Number(/перенос/i.test(b.work)) - Number(/перенос/i.test(a.work)));
+        withTO.slice(0, extra).forEach((x) => { x.noTO = true; });
+      }
+    }
     if (plan === null) {
       // "ТО - 2" без уточнення і рівно 2 заявки з ТО: це підсумок по заявках, а не ще 2 планових
-      const inZ = z.filter((x) => hasTO(x.work)).length;
+      const inZ = z.filter(doneTO).length;
       if (inZ && mine.length === 1 && Number(mine[0].count) === inZ) p.to = p.to!.filter((t) => t !== mine[0]);
       return;
     }
     // кілька бригад в одному повідомленні лишаємо як є
     if (new Set(mine.map((t) => people(t.who).sort().join(","))).size > 1) return;
     const who = mine[0]?.who || p.authors?.find((a) => Number(a.report) === n)?.who || z[0]?.who || surname(r.author);
-    const places = mine.map((t) => t.places).filter(Boolean).join(", ");
+    const places = mine.map((t) => t.places).filter((x) => x && !/^\s*ТО|прилад|фіз/i.test(x)).join(", ");
     p.to = p.to!.filter((t) => !mine.includes(t));
     if (plan > 0 && who) p.to.push({ report: n, who, count: plan, ...(places ? { places } : {}) });
   });
@@ -224,7 +245,7 @@ function fixTO(p: Parsed, reports: Report[]) {
   // статистика в застосунку рахує ТО з counts, тому тримаємо ті самі числа
   p.counts = (p.counts ?? []).filter((c) => c.type !== "ТО");
   for (const t of p.to) p.counts.push({ who: t.who, type: "ТО", count: Number(t.count) });
-  for (const x of p.zayavky ?? []) if (hasTO(x.work)) p.counts.push({ who: x.who, type: "ТО", count: 1 });
+  for (const x of p.zayavky ?? []) if (doneTO(x)) p.counts.push({ who: x.who, type: "ТО", count: 1 });
 }
 
 async function summarize(day: string, reports: Report[]): Promise<string | null> {
@@ -259,6 +280,7 @@ async function summarize(day: string, reports: Report[]): Promise<string | null>
 - other: пуск стояків, припинення, опломбування, переноси, відключення та інше, що не заявка і не планове ТО
 - counts: для кожного слюсаря або бригади кількість кожного виду роботи за день. Види пиши саме так: ТО, Акти ДВК, Показники, Недопуски, Не було вдома, Відновлення, Пуск ПГ, Пуск ОК, Припинення, Пуск стояка, Опломбування, Укладання договорів, а інші своїми словами. ДУ в counts не пиши, вона рахується окремо. ТО тут це все ТО людини разом: і планове, і в заявках. Якщо слюсар сам написав підсумок (Разом, Підсумок, В підсумку), бери числа з його підсумку
 - рядок "ТО фіз осіб - N" завжди йде в to, навіть якщо він стоїть у підсумку після слова "Підсумок"
+- work: перепиши роботи з цієї заявки так, як у тексті. Не додавай ТО, якщо в самій заявці його немає. "ТО перенос" так і пиши разом
 - повідомлення, що не є звітом, пропусти
 - нічого не вигадуй
 
@@ -693,6 +715,8 @@ function hasTO(work: string) {
   const w = String(work ?? "");
   return (/(^|[^А-Яа-яІіЇїЄєҐґA-Za-z])ТО($|[^А-Яа-яІіЇїЄєҐґA-Za-z])/i.test(w) || /техн\S*\s*обслуг|тех\.\s*обсл/i.test(w)) && !/ТО\s*(перенос|не\s)|перенос\S*\s*ТО/i.test(w);
 }
+
+const doneTO = (z: { work: string; noTO?: boolean }) => !z.noTO && hasTO(z.work);
 
 function surname(who: string) {
   const w = String(who ?? "").replace(/[()]/g, " ").trim().split(/\s+/)[0] ?? "";
