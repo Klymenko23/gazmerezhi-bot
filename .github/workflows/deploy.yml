@@ -38,18 +38,18 @@ jobs:
 
       - name: Set Telegram webhook
         run: |
-          curl -sS "https://api.telegram.org/bot$BOT_TOKEN/setWebhook" \
+          curl -sS --retry 5 --retry-delay 2 --retry-all-errors "https://api.telegram.org/bot$BOT_TOKEN/setWebhook" \
             --data-urlencode "url=https://$PROJECT_REF.supabase.co/functions/v1/report-bot" \
             --data-urlencode "secret_token=$WEBHOOK_SECRET" \
             --data-urlencode 'allowed_updates=["message","edited_message","callback_query"]'
 
       - name: Set bot commands
         run: |
-          curl -sS "https://api.telegram.org/bot$BOT_TOKEN/setMyCommands" \
+          curl -sS --retry 5 --retry-delay 2 --retry-all-errors "https://api.telegram.org/bot$BOT_TOKEN/setMyCommands" \
             -H "Content-Type: application/json" \
             -d '{"commands":[{"command":"pidsumok","description":"Оновити загальний звіт за сьогодні"}],"scope":{"type":"all_chat_administrators"}}'
-          curl -sS "https://api.telegram.org/bot$BOT_TOKEN/deleteMyCommands" \
+          curl -sS --retry 5 --retry-delay 2 --retry-all-errors "https://api.telegram.org/bot$BOT_TOKEN/deleteMyCommands" \
             -H "Content-Type: application/json" -d '{"scope":{"type":"all_group_chats"}}'
-          curl -sS "https://api.telegram.org/bot$BOT_TOKEN/setMyCommands" \
+          curl -sS --retry 5 --retry-delay 2 --retry-all-errors "https://api.telegram.org/bot$BOT_TOKEN/setMyCommands" \
             -H "Content-Type: application/json" \
             -d '{"commands":[{"command":"pidsumok","description":"Оновити загальний звіт за сьогодні"},{"command":"start","description":"Як додати пропущені звіти"}],"scope":{"type":"all_private_chats"}}'

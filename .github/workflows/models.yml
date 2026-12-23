@@ -1,0 +1,12 @@
+name: Models check
+on: workflow_dispatch
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    env: { K: "${{ secrets.GEMINI_API_KEY }}" }
+    steps:
+      - run: |
+          for m in gemini-3.5-flash-lite gemini-3.5-flash gemini-3-flash gemini-flash-latest gemini-flash-lite-latest; do
+            curl -sS -m 40 -o o.json -w "$m http %{http_code} %{time_total}s " "https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent" -H "Content-Type: application/json" -H "x-goog-api-key: $K" -d '{"contents":[{"parts":[{"text":"Скажи: ок"}]}]}' || true
+            jq -r '(.error.message // "ok") | .[0:260] | gsub("\n";" ")' o.json || true
+          done
