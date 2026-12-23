@@ -16,6 +16,6 @@ jobs:
       - run: |
           for i in $(seq 1 "$TIMES"); do
             echo "RUN $i"
-            curl -sS -m 170 -X POST -H "x-tick-secret: $SECRET" "https://$REF.supabase.co/functions/v1/report-bot?backfill&force=1&show=1&day=$DAY" | jq -r '.text // .error'
+            curl -sS -m 170 -X POST -H "x-tick-secret: $SECRET" "https://$REF.supabase.co/functions/v1/report-bot?backfill&force=1&show=1&day=$DAY" -o r.json -w "http %{http_code} %{time_total}s\n" || true; jq -r ".text // .error" r.json || true; jq -e .text r.json >/dev/null || head -c 600 r.json
             sleep 5
           done

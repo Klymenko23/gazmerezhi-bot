@@ -296,10 +296,22 @@ async function summarize(day: string, reports: Report[]): Promise<string | null>
 
 ${list}`;
 
-  const raw = await callGemini(prompt);
-  if (!raw) return null;
+  // модель інколи віддає зламаний JSON: пробуємо ще раз, спершу прибравши зайві коми
+  let parsed: Parsed | null = null;
+  for (let attempt = 0; attempt < 4 && !parsed; attempt++) {
+    const raw = await callGemini(prompt, attempt ? 0.2 * attempt : 0);
+    if (!raw) return null;
+    try {
+      const clean = raw.trim().replace(/^```(json)?|```$/g, "").trim();
+      const obj = JSON.parse(clean.replace(/,(\s*[}\]])/g, "$1"));
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) parsed = obj as Parsed;
+      else lastError = "Gemini повернув не той формат";
+    } catch (e) {
+      lastError = "не вдалося розібрати відповідь Gemini: " + String(e).slice(0, 150);
+    }
+  }
+  if (!parsed) return null;
   try {
-    const parsed = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim()) as Parsed;
     fixTO(parsed, reports);
     const { error } = await db.from("day_stats").upsert({
       chat_id: CHAT_ID,
@@ -318,7 +330,7 @@ ${list}`;
   }
 }
 
-async function callGemini(prompt: string): Promise<string | null> {
+async function callGemini(prompt: string, temperature = 0): Promise<string | null> {
   const models = [GEMINI_MODEL, ...FALLBACK_MODELS.filter((x) => x !== GEMINI_MODEL)];
   for (const model of models) {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -329,7 +341,7 @@ async function callGemini(prompt: string): Promise<string | null> {
           headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0, responseMimeType: "application/json" },
+            generationConfig: { temperature, responseMimeType: "application/json" },
           }),
         },
       );
