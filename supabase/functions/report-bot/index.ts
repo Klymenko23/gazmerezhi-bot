@@ -147,7 +147,7 @@ function render(day: string, p: Parsed, dvk = 0): string {
   // ТО рахуємо самі: планове ТО з розділу плюс кожна заявка, де зроблено ТО
   {
     const planned = (p.to ?? []).reduce((s, t) => s + (Number(t.count) || 0), 0);
-    const inZ = (p.zayavky ?? []).filter((z) => /(^|[^А-Яа-яІіЇїЄєҐґA-Za-z])ТО($|[^А-Яа-яІіЇїЄєҐґA-Za-z])/.test(z.work) && !/ТО\s*(перенос|не\s)|перенос\w*\s*ТО/i.test(z.work)).length;
+    const inZ = (p.zayavky ?? []).filter((z) => /(^|[^А-Яа-яІіЇїЄєҐґA-Za-z])ТО($|[^А-Яа-яІіЇїЄєҐґA-Za-z])/i.test(z.work) && !/ТО\s*(перенос|не\s)|перенос\w*\s*ТО/i.test(z.work)).length;
     if (planned + inZ > 0) totals.set("ТО", planned + inZ); else totals.delete("ТО");
   }
   // розділи і "Разом" мають сходитись: ці підсумки рахуємо з розділів
