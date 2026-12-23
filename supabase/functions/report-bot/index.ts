@@ -4,7 +4,7 @@ const BOT_TOKEN = Deno.env.get("BOT_TOKEN")!;
 const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET")!;
 const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY")!;
 const GEMINI_MODEL = Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
-const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash", "gemini-flash-latest", "gemini-flash-lite-latest"];
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-flash-latest"];
 const CHAT_ID = Number(Deno.env.get("CHAT_ID") ?? 0);
 const THREAD_ID = Number(Deno.env.get("THREAD_ID") ?? 0) || undefined;
 const STATS_PIN = Deno.env.get("STATS_PIN") ?? "5791";
@@ -363,7 +363,9 @@ async function callGemini(prompt: string, temperature = 0): Promise<string | nul
       }
       const body = await res.text();
       console.error("gemini", model, res.status, body);
-      lastError = `Gemini ${res.status}: ${body.slice(0, 300)}`;
+      lastError = res.status === 503 || res.status === 429
+        ? "Сервер Google зараз перевантажений, спробуй ще раз за кілька хвилин."
+        : `Gemini ${res.status}: ${body.slice(0, 300)}`;
       // перевантаження: чекаємо і пробуємо ще; інша помилка: наступна модель
       if (res.status === 503 || res.status === 429 || res.status >= 500) {
         await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
