@@ -1,0 +1,21 @@
+name: Recheck day
+on:
+  workflow_dispatch:
+    inputs:
+      day: { description: "РРРР-ММ-ДД", required: true }
+      times: { description: "Скільки разів", default: "3" }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      DAY: ${{ inputs.day }}
+      TIMES: ${{ inputs.times }}
+      SECRET: ${{ secrets.WEBHOOK_SECRET }}
+      REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - run: |
+          for i in $(seq 1 "$TIMES"); do
+            echo "RUN $i"
+            curl -sS -m 170 -X POST -H "x-tick-secret: $SECRET" "https://$REF.supabase.co/functions/v1/report-bot?backfill&force=1&show=1&day=$DAY" | jq -r '.text // .error'
+            sleep 5
+          done

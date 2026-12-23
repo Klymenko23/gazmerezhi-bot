@@ -67,8 +67,9 @@ async function getRow(day: string): Promise<SummaryRow | null> {
 }
 
 type Parsed = {
-  zayavky?: { address: string; work: string; who: string }[];
-  to?: { who: string; count: number; places?: string }[];
+  authors?: { report: number; who: string }[];
+  zayavky?: { report?: number; address: string; work: string; who: string }[];
+  to?: { report?: number; who: string; count: number; places?: string }[];
   dogovory?: { who: string; count: number; details?: string }[];
   du?: { who: string; done?: number; signed?: number; note?: string }[];
   other?: { type: string; address?: string; who: string; count?: number }[];
@@ -185,10 +186,51 @@ function render(day: string, p: Parsed, dvk = 0): string {
   return out.join("\n");
 }
 
+// планове ТО, яке слюсар підписав явно: "ТО фіз осіб - 11", "ТО приладів - 2", "Технічне обслуговування 4".
+// null, якщо таких рядків немає або числа в них різні
+function plannedTO(text: string): number | null {
+  const found = new Set<number>();
+  for (const raw of String(text ?? "").split("\n")) {
+    const l = raw.toLowerCase().replace(/i/g, "і").replace(/o/g, "о").replace(/t/g, "т").trim();
+    const m = l.match(/^[^а-яіїєґ\d]*(?:(?:виконано|п[іi]дсумок)[\s:]+)?(?:т\.?\s?о\.?[\s(]*(?:фіз[а-яіїєґ.\s]*|прилад[а-яіїєґ]*)|(?:технічн|техн?\.)[а-яіїєґ]*\s*обсл[а-яіїєґ.]*(?:\s*(?:фіз[а-яіїєґ.\s]*|прилад[а-яіїєґ]*))?)[\s):.\-–—=]*(\d{1,3})\s*(?:шт[а-яіїєґ]*)?[\s.]*$/);
+    if (m) found.add(Number(m[1]));
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+// числа ТО не довіряємо моделі: де в тексті є явний рядок, беремо число з нього
+function fixTO(p: Parsed, reports: Report[]) {
+  p.to = (p.to ?? []).filter((t) => Number(t.count) > 0);
+  reports.forEach((r, i) => {
+    const n = i + 1;
+    const mine = p.to!.filter((t) => Number(t.report) === n);
+    const z = (p.zayavky ?? []).filter((x) => Number(x.report) === n);
+    const plan = plannedTO(r.text);
+    if (plan === null) {
+      // "ТО - 2" без уточнення і рівно 2 заявки з ТО: це підсумок по заявках, а не ще 2 планових
+      const inZ = z.filter((x) => hasTO(x.work)).length;
+      if (inZ && mine.length === 1 && Number(mine[0].count) === inZ) p.to = p.to!.filter((t) => t !== mine[0]);
+      return;
+    }
+    // кілька бригад в одному повідомленні лишаємо як є
+    if (new Set(mine.map((t) => people(t.who).sort().join(","))).size > 1) return;
+    const who = mine[0]?.who || p.authors?.find((a) => Number(a.report) === n)?.who || z[0]?.who || surname(r.author);
+    const places = mine.map((t) => t.places).filter(Boolean).join(", ");
+    p.to = p.to!.filter((t) => !mine.includes(t));
+    if (plan > 0 && who) p.to.push({ report: n, who, count: plan, ...(places ? { places } : {}) });
+  });
+  p.to.sort((a, b) => (Number(a.report) || 0) - (Number(b.report) || 0));
+
+  // статистика в застосунку рахує ТО з counts, тому тримаємо ті самі числа
+  p.counts = (p.counts ?? []).filter((c) => c.type !== "ТО");
+  for (const t of p.to) p.counts.push({ who: t.who, type: "ТО", count: Number(t.count) });
+  for (const x of p.zayavky ?? []) if (hasTO(x.work)) p.counts.push({ who: x.who, type: "ТО", count: 1 });
+}
+
 async function summarize(day: string, reports: Report[]): Promise<string | null> {
   const [y, m, d] = day.split("-");
   const list = reports
-    .map((r) => `[${kyiv(new Date(r.sent_at)).time}] акаунт: ${r.author}\n${r.text}`)
+    .map((r, i) => `ЗВІТ №${i + 1} [${kyiv(new Date(r.sent_at)).time}] акаунт: ${r.author}\n${r.text}`)
     .join("\n\n---\n\n");
 
   const prompt = `Ти розбираєш звіти слюсарів служби ВБГО газових мереж за ${d}.${m}.${y}. Кожен пише по-своєму.
@@ -197,10 +239,11 @@ async function summarize(day: string, reports: Report[]): Promise<string | null>
 
 Хто виконав (who): коротко, тільки прізвище або прізвища з тексту звіту, через кому. Ім'я акаунта бери тільки якщо в тексті прізвища немає, і тоді теж тільки прізвище.
 
-Поверни JSON:
+Поверни JSON (report це номер звіту, з якого взято запис):
 {
-  "zayavky": [{"address": "адреса", "work": "що зроблено коротко", "who": "прізвище"}],
-  "to": [{"who": "прізвище або бригада", "count": число, "places": "села або адреси, якщо вказані"}],
+  "authors": [{"report": номер, "who": "прізвище або прізвища з цього звіту"}],
+  "zayavky": [{"report": номер, "address": "адреса", "work": "що зроблено коротко", "who": "прізвище"}],
+  "to": [{"report": номер, "who": "прізвище або бригада", "count": число, "places": "села або адреси, якщо вказані"}],
   "dogovory": [{"who": "прізвище", "count": число, "details": "якщо є"}],
   "du": [{"who": "прізвище", "done": число, "signed": число, "note": "якщо є"}],
   "other": [{"type": "вид роботи", "address": "адреса", "who": "прізвище", "count": число}],
@@ -215,6 +258,7 @@ async function summarize(day: string, reports: Report[]): Promise<string | null>
 - dogovory: тільки коли прямо написано укладання договорів або укладено договорів. Робота по ДУ сюди НЕ йде
 - other: пуск стояків, припинення, опломбування, переноси, відключення та інше, що не заявка і не планове ТО
 - counts: для кожного слюсаря або бригади кількість кожного виду роботи за день. Види пиши саме так: ТО, Акти ДВК, Показники, Недопуски, Не було вдома, Відновлення, Пуск ПГ, Пуск ОК, Припинення, Пуск стояка, Опломбування, Укладання договорів, а інші своїми словами. ДУ в counts не пиши, вона рахується окремо. ТО тут це все ТО людини разом: і планове, і в заявках. Якщо слюсар сам написав підсумок (Разом, Підсумок, В підсумку), бери числа з його підсумку
+- рядок "ТО фіз осіб - N" завжди йде в to, навіть якщо він стоїть у підсумку після слова "Підсумок"
 - повідомлення, що не є звітом, пропусти
 - нічого не вигадуй
 
@@ -226,6 +270,7 @@ ${list}`;
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw.replace(/^```(json)?|```$/g, "").trim()) as Parsed;
+    fixTO(parsed, reports);
     const { error } = await db.from("day_stats").upsert({
       chat_id: CHAT_ID,
       day,
@@ -254,7 +299,7 @@ async function callGemini(prompt: string): Promise<string | null> {
           headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
+            generationConfig: { temperature: 0, responseMimeType: "application/json" },
           }),
         },
       );
@@ -873,7 +918,7 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
     if (!reports?.length) return json({ ok: false, error: "no reports" });
     lastError = "";
     const text = await summarize(day, reports as Report[]);
-    return json({ ok: !!text, error: text ? undefined : lastError });
+    return json({ ok: !!text, error: text ? undefined : lastError, text: url.searchParams.has("show") ? text : undefined });
   }
 
   return null;
