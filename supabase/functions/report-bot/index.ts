@@ -219,18 +219,26 @@ function fixTO(p: Parsed, reports: Report[]) {
     const plan = plannedTO(r.text);
     // заявок з ТО не може бути більше, ніж слюсар сам написав у підсумку
     const total = declaredTO(r.text), withTO = z.filter((x) => hasTO(x.work));
+    let missing = 0;
     if (total !== null && withTO.length && withTO.length !== total) {
       const limit = plan === null || total < plan ? total : total - plan;
       const extra = withTO.length - limit;
       if (extra > 0) {
         withTO.sort((a, b) => Number(/перенос/i.test(b.work)) - Number(/перенос/i.test(a.work)));
         withTO.slice(0, extra).forEach((x) => { x.noTO = true; });
+      } else if (extra < 0 && !/догов[оі]р/i.test(r.text)) {
+        missing = -extra; // у підсумку більше, ніж видно із заявок: віримо підсумку
       }
     }
     if (plan === null) {
       // "ТО - 2" без уточнення і рівно 2 заявки з ТО: це підсумок по заявках, а не ще 2 планових
       const inZ = z.filter(doneTO).length;
       if (inZ && mine.length === 1 && Number(mine[0].count) === inZ) p.to = p.to!.filter((t) => t !== mine[0]);
+      else if (missing && mine.length <= 1) {
+        const who = mine[0]?.who || z[0].who;
+        p.to = p.to!.filter((t) => t !== mine[0]);
+        p.to.push({ report: n, who, count: missing });
+      }
       return;
     }
     // кілька бригад в одному повідомленні лишаємо як є
@@ -238,7 +246,7 @@ function fixTO(p: Parsed, reports: Report[]) {
     const who = mine[0]?.who || p.authors?.find((a) => Number(a.report) === n)?.who || z[0]?.who || surname(r.author);
     const places = mine.map((t) => t.places).filter((x) => x && !/^\s*ТО|прилад|фіз/i.test(x)).join(", ");
     p.to = p.to!.filter((t) => !mine.includes(t));
-    if (plan > 0 && who) p.to.push({ report: n, who, count: plan, ...(places ? { places } : {}) });
+    if (plan + missing > 0 && who) p.to.push({ report: n, who, count: plan + missing, ...(places ? { places } : {}) });
   });
   p.to.sort((a, b) => (Number(a.report) || 0) - (Number(b.report) || 0));
 
