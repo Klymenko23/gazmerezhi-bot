@@ -298,7 +298,8 @@ ${list}`;
 
   // модель інколи віддає зламаний JSON: пробуємо ще раз, спершу прибравши зайві коми
   let parsed: Parsed | null = null;
-  for (let attempt = 0; attempt < 4 && !parsed; attempt++) {
+  const stop = Date.now() + 90_000;
+  for (let attempt = 0; attempt < 4 && !parsed && Date.now() < stop; attempt++) {
     const raw = await callGemini(prompt, attempt ? 0.2 * attempt : 0);
     if (!raw) return null;
     try {
@@ -331,20 +332,24 @@ ${list}`;
 }
 
 async function callGemini(prompt: string, temperature = 0): Promise<string | null> {
+  const until = Date.now() + 100_000; // функція живе обмежений час
   const models = [GEMINI_MODEL, ...FALLBACK_MODELS.filter((x) => x !== GEMINI_MODEL)];
   for (const model of models) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > until) return null;
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: "POST",
+          signal: AbortSignal.timeout(30_000),
           headers: { "Content-Type": "application/json", "x-goog-api-key": GEMINI_API_KEY },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: prompt }] }],
             generationConfig: { temperature, responseMimeType: "application/json" },
           }),
         },
-      );
+      ).catch((e: unknown) => { lastError = `${model}: ${String(e).slice(0, 80)}`; return null; });
+      if (!res) break; // зависла: наступна модель
       if (res.ok) {
         const json = await res.json();
         const text = (json.candidates?.[0]?.content?.parts ?? [])
@@ -376,7 +381,7 @@ async function refresh(day: string, edit = false): Promise<boolean> {
   lastError = "";
   const started = new Date();
   const row = await getRow(day);
-  if (row && row.updates >= MAX_UPDATES) { lastError = "ліміт оновлень за день"; return false; }
+  if (!edit && row && row.updates >= MAX_UPDATES) { lastError = "ліміт оновлень за день"; return false; }
 
   const { data: reports, error: rErr } = await db
     .from("reports")
@@ -968,6 +973,8 @@ async function handleData(req: Request, url: URL): Promise<Response | null> {
   return null;
 }
 
+const seenUpdates = new Set<number>();
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
 
@@ -989,10 +996,16 @@ Deno.serve(async (req) => {
   if (req.headers.get("x-telegram-bot-api-secret-token") !== WEBHOOK_SECRET) {
     return new Response("forbidden", { status: 401 });
   }
-  try {
-    await onUpdate(await req.json());
-  } catch (e) {
-    console.error(e);
-  }
+  // Telegram чекає недовго і потім шле те саме ще раз, тому відповідаємо одразу, а працюємо у фоні
+  const update = await req.json();
+  if (seenUpdates.has(update.update_id)) return new Response("ok");
+  seenUpdates.add(update.update_id);
+  if (seenUpdates.size > 500) seenUpdates.delete(seenUpdates.values().next().value!);
+  const work = onUpdate(update).catch((e: unknown) => console.error(e));
+  const text = String(update.message?.text ?? "");
+  // deno-lint-ignore no-explicit-any
+  const rt = (globalThis as any).EdgeRuntime;
+  if (text.startsWith("/pidsumok") && rt?.waitUntil) rt.waitUntil(work);
+  else await work;
   return new Response("ok");
 });
