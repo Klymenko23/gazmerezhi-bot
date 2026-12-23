@@ -100,12 +100,26 @@ function render(day: string, p: Parsed, dvk = 0): string {
     }
   }
 
+  // ТО по людях: планове плюс ТО в заявках, щоб у кожного була повна цифра
   const to = (p.to ?? []).filter((t) => Number(t.count) > 0);
-  if (to.length) {
-    const sum = to.reduce((s, t) => s + Number(t.count), 0);
-    out.push("", `🔥 <b>ТО фіз. осіб: ${sum}</b>`);
-    for (const t of to) {
-      out.push(`   • ${esc(t.who)}: <b>${Number(t.count)}</b>${t.places ? ` <i>(${esc(t.places)})</i>` : ""}`);
+  const toKey = (w: string) => people(w).sort().join(",") || String(w ?? "").trim();
+  const toRows = new Map<string, { who: string; plan: number; inZ: number; places?: string }>();
+  for (const t of to) {
+    const k = toKey(t.who), r = toRows.get(k) ?? { who: t.who, plan: 0, inZ: 0 };
+    r.plan += Number(t.count); if (t.places) r.places = t.places; toRows.set(k, r);
+  }
+  for (const z of p.zayavky ?? []) {
+    if (!hasTO(z.work)) continue;
+    const k = toKey(z.who), r = toRows.get(k) ?? { who: z.who, plan: 0, inZ: 0 };
+    r.inZ += 1; toRows.set(k, r);
+  }
+  if (toRows.size) {
+    const rows = [...toRows.values()];
+    const plan = rows.reduce((s, r) => s + r.plan, 0), inZ = rows.reduce((s, r) => s + r.inZ, 0);
+    out.push("", `🔥 <b>ТО: ${plan + inZ}</b> <i>(фіз. осіб ${plan}, у заявках ${inZ})</i>`);
+    for (const r of rows) {
+      const note = r.plan && r.inZ ? ` <i>(${r.plan} + ${r.inZ} у заявках)</i>` : r.inZ ? " <i>(у заявках)</i>" : "";
+      out.push(`   • ${esc(r.who)}: <b>${r.plan + r.inZ}</b>${note}${r.places ? ` <i>(${esc(r.places)})</i>` : ""}`);
     }
   }
 
@@ -147,7 +161,7 @@ function render(day: string, p: Parsed, dvk = 0): string {
   // ТО рахуємо самі: планове ТО з розділу плюс кожна заявка, де зроблено ТО
   {
     const planned = (p.to ?? []).reduce((s, t) => s + (Number(t.count) || 0), 0);
-    const inZ = (p.zayavky ?? []).filter((z) => /(^|[^А-Яа-яІіЇїЄєҐґA-Za-z])ТО($|[^А-Яа-яІіЇїЄєҐґA-Za-z])/i.test(z.work) && !/ТО\s*(перенос|не\s)|перенос\w*\s*ТО/i.test(z.work)).length;
+    const inZ = (p.zayavky ?? []).filter((z) => hasTO(z.work)).length;
     if (planned + inZ > 0) totals.set("ТО", planned + inZ); else totals.delete("ТО");
   }
   // розділи і "Разом" мають сходитись: ці підсумки рахуємо з розділів
@@ -628,6 +642,11 @@ async function telegramUser(initData: string | null) {
   const m = await tg("getChatMember", { chat_id: CHAT_ID, user_id: user.id });
   if (!m.ok || ["left", "kicked"].includes(m.result.status)) return null;
   return user;
+}
+
+function hasTO(work: string) {
+  const w = String(work ?? "");
+  return /(^|[^А-Яа-яІіЇїЄєҐґA-Za-z])ТО($|[^А-Яа-яІіЇїЄєҐґA-Za-z])/i.test(w) && !/ТО\s*(перенос|не\s)|перенос\S*\s*ТО/i.test(w);
 }
 
 function surname(who: string) {
