@@ -507,8 +507,13 @@ function times() {
   return { remind: fri ? shiftHour(REMIND_TIME, -1) : REMIND_TIME, summary: fri ? shiftHour(SUMMARY_TIME, -1) : SUMMARY_TIME };
 }
 
+// у вихідні та ці дні Петрович сам нічого не пише, працює тільки команда /pidsumok
+const DAYS_OFF = ["2027-01-01"];
+const isDayOff = (day: string) => DAYS_OFF.includes(day) || [0, 6].includes(new Date(day + "T12:00:00Z").getUTCDay());
+
 async function tick() {
   const { day, time } = kyiv();
+  if (isDayOff(day)) return;
   const row = await getRow(day);
   const workday = !["Sat", "Sun"].includes(weekday());
   const T = times();
