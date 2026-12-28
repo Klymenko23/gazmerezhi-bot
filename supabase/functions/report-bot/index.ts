@@ -461,6 +461,9 @@ function weekday(d = new Date()) {
 }
 
 // нагадування о 16:20 по будніх: хто вже здав, а кого ще чекаємо
+// для кого звіт на планерку: до 04.01.2027 замість Маргошки Ромчик
+const reportFor = (day: string) => day < "2027-01-04" ? "Ромчика" : "Маргошки";
+
 async function remind(day: string) {
   const since = new Date(Date.now() - 14 * 86400_000).toISOString().slice(0, 10);
   const { data: stats } = await db.from("day_stats").select("parsed").eq("chat_id", CHAT_ID).gte("day", since).lt("day", day);
@@ -483,7 +486,7 @@ async function remind(day: string) {
     const r = (withIds ?? []).find((x) => low(x.text.split("\n").slice(0, 3).join(" ") + " " + x.author).includes(low(n)));
     return r ? `<a href="tg://user?id=${r.user_id}">${esc(n)}</a>` : esc(n);
   };
-  const lines = [`⏰ <b>О ${times().summary} Петрович формує звіт для Маргошки на планерку.</b>`];
+  const lines = [`⏰ <b>О ${times().summary} Петрович формує звіт для ${reportFor(day)} на планерку.</b>`];
   if (done.length) lines.push(`✅ Вже здали: ${done.map(esc).join(", ")}`);
   if (wait.length) lines.push(`❌ Ще чекаю: ${wait.map(tag).join(", ")}`);
   if (!done.length && !wait.length) lines.push("Скидайте, що зробили за день");
