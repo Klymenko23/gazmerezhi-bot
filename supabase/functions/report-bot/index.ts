@@ -511,8 +511,43 @@ function times() {
 const DAYS_OFF = ["2027-01-01"];
 const isDayOff = (day: string) => DAYS_OFF.includes(day) || [0, 6].includes(new Date(day + "T12:00:00Z").getUTCDay());
 
+const NEW_YEAR = `🎄🔥 <b>З Новим 2027 роком, службо ВБГО!</b> 🔥🎄
+
+Петрович на зв'язку. Перший звіт у році здаю я 🫡
+
+📋 <b>Загальний звіт за 2026 рік</b>
+🛠 Заявок закрито: <b>стільки, що збився</b>
+🔥 ТО зроблено: <b>ого-го</b>
+☕ Кави випито: <b>не вимірюється, лічильник скрутило</b>
+😴 Дуденка розбуджено: <b>щоразу невчасно</b>
+📝 Пояснювальних: <b>тсс, це між нами</b>
+
+🎁 <b>План робіт на 2027</b>
+🕊 Мир: <b>відновлення, терміново!</b>
+❤️ Здоров'я: <b>подача без перебоїв</b>
+🏠 Вдома: <b>тепло, як біля нового котла</b>
+💰 Премія: <b>тиск тільки вгору</b> 📈
+😂 Настрій: <b>витоку не виявлено</b>
+🚪 Абоненти: <b>всі вдома і з першого дзвінка</b>
+🔒 Біди й хвороби: <b>перекрити, опломбувати, акт скласти</b>
+
+Хлопці, дякую вам за роботу! У кожній теплій хаті Чернігова є і ваша праця 🙏
+Хай усі, хто далеко, повернуться додому живі й здорові 💙💛
+
+🥂 Будьмо! І щоб тяга була, але тільки в каналах 😄
+<i>Сьогодні звіт не треба, відпочивайте. Ваш Петрович 👃🎅</i>`;
+
+// один раз на рік, перша година 1 січня
+async function newYear(day: string) {
+  const { error } = await db.from("summaries").insert({ chat_id: CHAT_ID, day, message_id: null, dirty: false, updates: 0 });
+  if (error) return; // вже привітав
+  const r = await tg("sendMessage", { chat_id: CHAT_ID, text: NEW_YEAR, parse_mode: "HTML" });
+  if (!r.ok) await db.from("summaries").delete().eq("chat_id", CHAT_ID).eq("day", day); // спробуємо за 5 хвилин
+}
+
 async function tick() {
   const { day, time } = kyiv();
+  if (day === "2027-01-01" && time < "01:00") { await newYear(day); return; }
   if (isDayOff(day)) return;
   const row = await getRow(day);
   const workday = !["Sat", "Sun"].includes(weekday());
