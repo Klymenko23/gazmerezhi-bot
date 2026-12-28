@@ -313,6 +313,9 @@ ${list}`;
   }
   if (!parsed) return null;
   try {
+    for (const list of [parsed.authors, parsed.zayavky, parsed.to, parsed.dogovory, parsed.du, parsed.other, parsed.counts]) {
+      for (const x of (list ?? []) as { who?: string }[]) if (x.who) x.who = realName(x.who);
+    }
     fixTO(parsed, reports);
     const { error } = await db.from("day_stats").upsert({
       chat_id: CHAT_ID,
@@ -745,6 +748,18 @@ function hasTO(work: string) {
 
 const doneTO = (z: { work: string; noTO?: boolean }) => !z.noTO && hasTO(z.work);
 
+// хто як підписується замість прізвища
+const NICK: Record<string, string> = { "рома": "Ігнатенко", "роман": "Ігнатенко" };
+function realName(who: string) {
+  return String(who ?? "").split(/([,;]|\sі\s|\sта\s)/).map((part) => {
+    const words = part.trim().split(/\s+/);
+    const nick = NICK[words[0].toLowerCase()];
+    if (!nick) return part;
+    // "Рома Мороз" це Мороз, а просто "Рома" це Ігнатенко
+    return part.match(/^\s*/)![0] + (words.length > 1 ? words.slice(1).join(" ") : nick);
+  }).join("");
+}
+
 function surname(who: string) {
   const w = String(who ?? "").replace(/[()]/g, " ").trim().split(/\s+/)[0] ?? "";
   const clean = w.replace(/[^А-Яа-яІіЇїЄєҐґ'ʼ-]/g, "");
@@ -753,7 +768,7 @@ function surname(who: string) {
 }
 
 function people(who: string) {
-  return String(who ?? "").split(/[,;]|\sі\s|\sта\s/).map(surname).filter(Boolean);
+  return realName(who).split(/[,;]|\sі\s|\sта\s/).map(surname).filter(Boolean);
 }
 
 async function buildStats() {
